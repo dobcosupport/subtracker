@@ -6,18 +6,18 @@ import test from "node:test";
 const require = createRequire(import.meta.url);
 const { PGlite } = require("@electric-sql/pglite");
 const sql = name => fs.readFileSync(new URL("../supabase/" + name, import.meta.url), "utf8");
-const migration = "20261119_nj_pwc_public_works_monitoring_eligibility.sql";
+const migration = "20261222_nj_pwc_registration_monitoring_eligibility.sql";
 const worker = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const restarted = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
-test("Public Works eligibility and drain-before-rollover (isolated PostgreSQL)", async t => {
+test("NJ PWC monitoring eligibility and drain-before-rollover (isolated PostgreSQL)", async t => {
   const db = await PGlite.create();
   const rows = async (query, args = []) => (await db.query(query, args)).rows;
   const one = async (query, args = []) => (await rows(query, args))[0];
   let publicWorksProjectId = null;
-  const contractor = async (name, active = true, material = false, number = null, withPublicWorksAssignment = true) => {
-    const id = (await one("INSERT INTO contractors(company_name,active,material_vendor_only,nj_pwc_number) VALUES($1,$2,$3,$4) RETURNING id",
-      [name, active, material, number])).id;
+  const contractor = async (name, active = true, material = false, number = null, withPublicWorksAssignment = true, state = null) => {
+    const id = (await one("INSERT INTO contractors(company_name,active,material_vendor_only,nj_pwc_number,state) VALUES($1,$2,$3,$4,$5) RETURNING id",
+      [name, active, material, number, state])).id;
     if (withPublicWorksAssignment) {
       if (!publicWorksProjectId) {
         publicWorksProjectId = (await one(`INSERT INTO projects(project_number,project_name,status,public_works)
@@ -76,11 +76,12 @@ test("Public Works eligibility and drain-before-rollover (isolated PostgreSQL)",
       }
       await db.exec(sql(name));
     }
+    await db.exec(sql("20261119_nj_pwc_public_works_monitoring_eligibility.sql"));
+    await db.exec(sql("20261216_project_compliance_assessment_foundation.sql"));
     await contractor("Existing preserved contractor", false);
     await rows("UPDATE compliance_sync_settings SET enabled=true,test_mode=false,mode='review_required' WHERE compliance_name='NJ PWC'");
-    const changed = ["nj_pwc_daily_contractor_eligible", "nj_pwc_reconcile_monitoring_eligibility",
-      "enqueue_nj_pwc_daily_sync", "run_nj_pwc_daily_sync_now", "poll_nj_pwc_daily_sync_schedule",
-      "claim_nj_pwc_request", "start_nj_pwc_request", "complete_nj_pwc_request", "finalize_nj_pwc_daily_run"];
+    const changed = ["nj_pwc_registration_monitoring_eligible", "nj_pwc_reconcile_monitoring_eligibility",
+      "enqueue_nj_pwc_daily_sync", "run_nj_pwc_daily_sync_now", "start_nj_pwc_request", "complete_nj_pwc_request"];
     const definitions = () => rows(`SELECT oid::text,proname,pg_get_functiondef(oid) body,proacl::text acl
       FROM pg_proc WHERE pronamespace='public'::regnamespace AND prokind='f' ORDER BY oid`);
     const baseline = await definitions();
@@ -98,25 +99,38 @@ test("Public Works eligibility and drain-before-rollover (isolated PostgreSQL)",
       assert.deepEqual(after.filter(f => !changed.includes(f.proname)), baseline.filter(f => !changed.includes(f.proname)));
       assert.deepEqual(after.filter(f => baseline.some(b => b.oid === f.oid)).map(f => [f.oid, f.acl]),
         baseline.map(f => [f.oid, f.acl]));
-      assert.equal(after.filter(f => baseline.some(b => b.oid === f.oid && b.body !== f.body)).length, 8);
-      assert.equal(after.filter(f => !baseline.some(b => b.oid === f.oid) && changed.includes(f.proname)).length, 1);
+      assert.deepEqual(after.filter(f => baseline.some(b => b.oid === f.oid && b.body !== f.body))
+        .map(f => f.proname).sort(), ["complete_nj_pwc_request", "enqueue_nj_pwc_daily_sync",
+          "nj_pwc_reconcile_monitoring_eligibility", "run_nj_pwc_daily_sync_now", "start_nj_pwc_request"]);
+      assert.deepEqual(after.filter(f => !baseline.some(b => b.oid === f.oid)).map(f => f.proname),
+        ["nj_pwc_registration_monitoring_eligible"]);
+      const projectEligibility = after.find(f => f.proname === "nj_pwc_daily_contractor_eligible");
+      assert.equal(projectEligibility.body.includes("nj_pwc_registration_monitoring_eligible"), false,
+        "Project-compliance eligibility remains separate from registration monitoring.");
+      assert.equal((await one(`SELECT has_function_privilege('authenticated',
+        'public.nj_pwc_registration_monitoring_eligible(integer)','EXECUTE') allowed`)).allowed, false);
+      assert.equal((await one(`SELECT has_function_privilege('service_role',
+        'public.nj_pwc_registration_monitoring_eligible(integer)','EXECUTE') allowed`)).allowed, false);
     });
     await register(worker);
-    await scenario("only contractors with an active Public Works assignment qualify", async () => {
-      const eligible = await contractor("Active Public Works project");
-      const noPublicWorks = await contractor("Active non-Public Works project", true, false, null, false);
-      const completedPublicWorks = await contractor("Completed Public Works project", true, false, null, false);
-      const inactiveAssignment = await contractor("Inactive Public Works assignment", true, false, null, false);
-      const materialOnly = await contractor("Material Only", true, true, "MAT");
-      const inactive = await contractor("Inactive", false);
-      const blank = await contractor("");
-      const whitespace = await contractor("   ");
-      const numberOnly = await contractor("Number without project", true, false, "123456", false);
-      const currentRecordOnly = await contractor("Current registration without project", true, false, null, false);
-      const historical = await contractor("Historical registration without project", true, false, null, false);
-      const noProject = await contractor("No project or registration", true, false, null, false);
-      const pending = await contractor("Already pending automatic", true, false, null, false);
-      const user = await contractor("Pending user search", true, false, null, false);
+    await scenario("monitoring includes New Jersey contractors and retains qualifying project assignments", async () => {
+      const eligible = await contractor("Out-of-state active Public Works project", true, false, null, true, "NY");
+      const noPublicWorks = await contractor("New Jersey non-Public Works project", true, false, null, false, "NJ");
+      const completedPublicWorks = await contractor("New Jersey completed Public Works project", true, false, null, false, " New Jersey ");
+      const inactiveAssignment = await contractor("Unknown-state inactive Public Works assignment", true, false, null, false);
+      const materialOnly = await contractor("New Jersey Material Only", true, true, "MAT", true, "NJ");
+      const inactive = await contractor("Inactive New Jersey", false, false, null, true, "NJ");
+      const blank = await contractor("", true, false, null, false, "NJ");
+      const whitespace = await contractor("   ", true, false, null, false, "NJ");
+      const numberOnly = await contractor("New Jersey number without project", true, false, "123456", false, "NJ");
+      const currentRecordOnly = await contractor("New Jersey current registration without project", true, false, null, false, "NJ");
+      const historical = await contractor("New Jersey historical registration without project", true, false, null, false, "NJ");
+      const noProject = await contractor("New Jersey no project or registration", true, false, null, false, "NJ");
+      const pending = await contractor("Unknown-state already pending automatic", true, false, null, false);
+      const user = await contractor("Unknown-state pending user search", true, false, null, false);
+      const unknownStateAssigned = await contractor("Unknown-state active Public Works project", true, false, null, true);
+      const unknownState = await contractor("Unknown state without project", true, false, null, false);
+      const outOfState = await contractor("New York without project", true, false, null, false, "NY");
 
       const nonPublicWorksProject = (await one(`INSERT INTO projects(project_number,project_name,status,public_works)
         VALUES('NON-PW','Non-Public Works Fixture','Active',false) RETURNING id`)).id;
@@ -137,13 +151,27 @@ test("Public Works eligibility and drain-before-rollover (isolated PostgreSQL)",
         VALUES('NJ PWC','PENDING',$1,'pending','exception_retry'),('NJ PWC','USER',$2,'pending','user')`,
         [pending, user]);
 
-      for (const id of [eligible]) assert.equal((await one("SELECT nj_pwc_daily_contractor_eligible($1) eligible", [id])).eligible, true);
+      for (const id of [eligible, unknownStateAssigned]) {
+        assert.equal((await one("SELECT nj_pwc_daily_contractor_eligible($1) eligible", [id])).eligible, true,
+          "Project-based compliance eligibility remains state independent.");
+      }
       for (const id of [noPublicWorks, completedPublicWorks, inactiveAssignment, materialOnly, inactive, blank, whitespace,
-        numberOnly, currentRecordOnly, historical, noProject, pending, user]) {
+        numberOnly, currentRecordOnly, historical, noProject, pending, user, unknownState, outOfState]) {
         assert.equal((await one("SELECT nj_pwc_daily_contractor_eligible($1) eligible", [id])).eligible, false);
       }
+      for (const id of [eligible, noPublicWorks, completedPublicWorks, numberOnly, currentRecordOnly,
+        historical, noProject, unknownStateAssigned]) {
+        assert.equal((await one("SELECT nj_pwc_registration_monitoring_eligible($1) eligible", [id])).eligible, true);
+      }
+      for (const id of [inactiveAssignment, materialOnly, inactive, blank, whitespace, pending, user, unknownState, outOfState]) {
+        assert.equal((await one("SELECT nj_pwc_registration_monitoring_eligible($1) eligible", [id])).eligible, false);
+      }
+      assert.equal((await one("SELECT applicable FROM project_nj_pwc_eligibility($1,ARRAY[$2]::integer[])",
+        [publicWorksProjectId, noProject])).applicable, false,
+        "An unassigned New Jersey contractor is monitored but is not applicable to project compliance.");
       const manual = await runNow("11111111-1111-4111-8111-111111111111");
-      assert.deepEqual((await runRequests(manual.run_id)).map(r => r.contractor_id), [eligible]);
+      assert.deepEqual((await runRequests(manual.run_id)).map(r => r.contractor_id),
+        [eligible, noPublicWorks, completedPublicWorks, numberOnly, currentRecordOnly, historical, noProject, unknownStateAssigned]);
       assert.equal((await one("SELECT status FROM compliance_sync_search_requests WHERE contractor_id=$1 AND origin='exception_retry'", [pending])).status,
         "cancelled", "stale pending automatic work is not searched");
       assert.equal((await one("SELECT status FROM compliance_sync_search_requests WHERE contractor_id=$1 AND origin='user'", [user])).status,
