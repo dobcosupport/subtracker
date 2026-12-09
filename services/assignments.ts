@@ -2,7 +2,15 @@ import { supabase } from "@/lib/supabase";
 import type { Assignment, ContractorProject } from "@/types/database";
 
 export type AssignmentSource = "MANUAL" | "PROCORE" | "MYCOI" | "MERGE";
-export type AssignmentSourceControl = { project_id: number; source: AssignmentSource; present: boolean; excluded: boolean };
+export type AssignmentSourceControl = { project_id: number; source: AssignmentSource; present: boolean; excluded: boolean; revision: number };
+export type AssignmentControlSnapshot = { assignments: Assignment[]; controls: AssignmentSourceControl[] };
+export type AssignmentProjectChange = {
+  project_id: number;
+  expected_assignment_id: number | null;
+  expected_sources: string[];
+  expected_controls: Omit<AssignmentSourceControl, "project_id">[];
+  changes: { source: AssignmentSource; included: boolean }[];
+};
 
 export async function getAssignmentSourceControls(contractorId: number): Promise<{
   data: AssignmentSourceControl[] | null;
@@ -19,6 +27,15 @@ export async function setAssignmentSourceControl(
   const { error } = await supabase.rpc("set_project_assignment_control", {
     p_contractor: contractorId, p_project: projectId, p_source: source, p_included: included,
     p_expected_sources: expectedSources, p_confirm_last: confirmLast,
+  });
+  return { error: error ? { message: error.message } : null };
+}
+
+export async function saveAssignmentSourceControls(
+  contractorId: number, projects: AssignmentProjectChange[], confirmLast: boolean,
+): Promise<{ error: { message: string } | null }> {
+  const { error } = await supabase.rpc("save_project_assignment_controls", {
+    p_contractor: contractorId, p_projects: projects, p_confirm_last: confirmLast,
   });
   return { error: error ? { message: error.message } : null };
 }

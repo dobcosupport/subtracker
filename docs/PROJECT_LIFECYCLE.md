@@ -93,11 +93,12 @@ checkbox. A stale/failed review can be reloaded explicitly.
 
 ## Contractor assignment sources
 
-The source-control implementation is a local candidate. The migration
+The source-control implementation is a local candidate. The migrations
 [20261223_project_assignment_source_controls.sql](../supabase/20261223_project_assignment_source_controls.sql)
-has not been applied to production. Review the current schema and deploy only
-after explicit approval; the contractor window remains readable but its source
-controls cannot load until the migration is installed. The normal localhost
+and [20261224_project_assignment_batch_save.sql](../supabase/20261224_project_assignment_batch_save.sql)
+have not been applied to production. Review the current schema and deploy only
+after explicit approval, in that order; the contractor window remains readable
+but its source controls and batch saving require both migrations. The normal localhost
 application uses production Supabase, so use intercepted browser fixtures and
 disposable SQL for validation, not live contractor edits.
 
@@ -109,6 +110,13 @@ stored by contractor, project and source, independently of historical periods.
 Source changes, actor and timestamp are written to the existing audit and
 activity logs in the same transaction. Import lineage, snapshots, assignment
 history and company compliance records are retained.
+
+Checkbox edits remain a local draft until Save Changes. A single atomic save
+validates assignment identities, ownership and source evidence revisions for
+all changed projects; stale snapshots or any failed change roll back the batch.
+Additions precede removals across projects so existing eligibility reconciliation
+does not see a transient assignment gap. Failed saves retain the draft; closing
+or reloading with unsaved edits requires confirmation.
 
 Imports continue to record source evidence without reversing an exclusion.
 A complete myCOI snapshot also updates excluded sources when evidence disappears.

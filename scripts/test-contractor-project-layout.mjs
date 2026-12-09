@@ -12,7 +12,7 @@ const classes = new Proxy({}, { get: (_, key) => `assignment-${key}` });
 let state = [], hook = 0, refs = [], refHook = 0;
 const loaded = { exports: {} };
 new Function("require", "module", "exports", ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2017 },
 }).outputText)((name) => {
   if (name.endsWith(".module.css")) return { __esModule: true, default: classes };
   if (name === "react-dom") return { createPortal: (element) => element };
@@ -38,13 +38,13 @@ const assignments = Object.freeze(combinations.map((sources, index) => Object.fr
   manual_owned: sources.includes("MANUAL"), ownership_sources: Object.freeze(sources),
 })));
 const before = JSON.stringify({ projects, assignments });
-const toggles = [];
-const controls = combinations.flatMap((sources, index) => sources.map(source => ({ project_id: index + 1, source, present: true, excluded: false })));
-controls.push({ project_id: 8, source: "PROCORE", present: true, excluded: true },
-  { project_id: 8, source: "MYCOI", present: false, excluded: true });
+const saves = [];
+const controls = combinations.flatMap((sources, index) => sources.map(source => ({ project_id: index + 1, source, present: true, excluded: false, revision: 1 })));
+controls.push({ project_id: 8, source: "PROCORE", present: true, excluded: true, revision: 1 },
+  { project_id: 8, source: "MYCOI", present: false, excluded: true, revision: 1 });
 let fail = false;
-const props = { contractorName: "Isolated fixture", projects, assignments, canAdd: true, canEdit: true, onLoadControls: async () => controls,
-  onToggle: async (...args) => { toggles.push(args); if (fail) throw new Error("Synthetic save denied"); return controls; } };
+const props = { contractorName: "Isolated fixture", projects, assignments, canAdd: true, canEdit: true, onLoadControls: async () => ({ assignments, controls }),
+  onSave: async (...args) => { saves.push(args); if (fail) throw new Error("Synthetic save denied"); } };
 const render = () => { hook = 0; refHook = 0; return loaded.exports.default(props); };
 const elements = (node, type) => Array.isArray(node) ? node.flatMap(item => elements(item, type))
   : node?.props ? [...(node.type === type ? [node] : []), ...elements(node.props.children, type)] : [];
@@ -63,59 +63,51 @@ try {
   tree = render();
   const modal = elements(tree, "dialog")[0];
   assert.match(text(modal), /Excluded sources remain excluded during imports/);
-  assert.deepEqual(elements(modal, "button").slice(-1).map(text), ["Close"]);
+  assert.deepEqual(elements(modal, "button").slice(-2).map(text), ["Cancel", "Save Changes"]);
   const labels = elements(modal, "input").filter(input => input.props.type === "checkbox" && input.props["aria-label"].startsWith("MANUAL "));
   assert.deepEqual(labels.map(input => input.props["aria-label"].slice(7)), [...numbers].sort((a, b) => a.localeCompare(b, "en", { numeric: true, sensitivity: "base" })));
   const lastManual = labels.find(input => input.props["aria-label"] === `MANUAL ${projects[0].project_number}`);
   lastManual.props.onChange();
-  assert.equal(toggles.length, 0, "Cancel last-source confirmation makes no mutation");
+  assert.equal(saves.length, 0, "Checkbox changes do not save");
+  elements(render(), "button").find(button => text(button) === "Save Changes").props.onClick();
+  assert.equal(saves.length, 0, `Cancel last-source confirmation makes no mutation: ${JSON.stringify(saves)}; confirmations: ${JSON.stringify(confirmations)}`);
+  assert.equal(elements(render(), "input").find(input => input.props["aria-label"] === `MANUAL ${projects[0].project_number}`).props.checked, false);
+  elements(render(), "button").find(button => text(button) === "Cancel").props.onClick();
+  assert.ok(elements(render(), "dialog").length, "Canceling the unsaved-changes warning keeps the dialog open");
   globalThis.window.confirm = message => { confirmations.push(message); return true; };
-  for (const project of projects) {
-    const input = elements(render(), "input").find(item => item.props["aria-label"] === `MANUAL ${project.project_number}`);
-    assert.equal(input.props.checked, assignments.find(row => row.project_id === project.id)?.manual_owned ?? false);
-    input.props.onChange();
-    assert.equal(toggles.at(-1)[0], project, "Original project is passed to the mutation handler");
-    assert.equal(toggles.at(-1)[1], "MANUAL");
-    const saving = elements(render(), "input").filter(item => item.props.disabled);
-    assert.ok(saving.some(item => item.props["aria-label"] === `MANUAL ${project.project_number}`), "Saving row is disabled");
-    await new Promise(resolve => setImmediate(resolve));
-  }
-  assert.equal(confirmations.length, 2, "Only Manual-only removals request confirmation");
-  for (const source of ["PROCORE", "MYCOI", "MERGE"]) {
-    const input = elements(render(), "input").find(item => item.props["aria-label"] === `${source} ${projects[6].project_number}`);
-    assert.equal(input.props.checked, true);
-    input.props.onChange();
-    assert.equal(toggles.at(-1)[1], source);
-    assert.equal(toggles.at(-1)[2], false);
-    await new Promise(resolve => setImmediate(resolve));
-  }
+  elements(render(), "button").find(button => text(button) === "Save Changes").props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0][1], true);
+  assert.deepEqual(saves[0][0][0].changes, [{ source: "MANUAL", included: false }]);
+  assert.match(text(render()), /Assignment changes saved/);
   const restored = elements(render(), "input").find(item => item.props["aria-label"] === `PROCORE ${projects[7].project_number}`);
   assert.equal(restored.props.disabled, false, "Excluded source with current evidence can be restored after the assignment ended");
   restored.props.onChange();
-  assert.equal(toggles.at(-1)[2], true);
-  await new Promise(resolve => setImmediate(resolve));
   const unavailable = elements(render(), "input").find(item => item.props["aria-label"] === `MYCOI ${projects[7].project_number}`);
   assert.equal(unavailable.props.disabled, false, "An employee can explicitly clear an exclusion without current evidence");
   unavailable.props.onChange();
-  assert.match(confirmations.at(-1), /No assignment will be created now/);
-  assert.equal(toggles.at(-1)[1], "MYCOI");
-  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(saves.length, 1, "Multiple checkbox edits remain local");
   props.canAdd = false; props.canEdit = false;
   assert.ok(elements(render(), "input").filter(item => item.props.type === "checkbox").every(item => item.props.disabled),
     "Employees without project Add/Edit cannot change sources");
   props.canAdd = true; props.canEdit = true;
   fail = true;
-  elements(render(), "input").find(item => item.props["aria-label"] === `MANUAL ${projects[1].project_number}`).props.onChange();
+  elements(render(), "button").find(button => text(button) === "Save Changes").props.onClick();
   await new Promise(resolve => setImmediate(resolve));
   assert.match(text(render()), /Synthetic save denied/);
-  assert.match(text(render()), /Reload assignment sources/);
+  assert.match(confirmations.at(-1), /no assignment will be created/i);
+  assert.equal(elements(render(), "input").find(item => item.props["aria-label"] === `MYCOI ${projects[7].project_number}`).props.checked, true,
+    "Failed save preserves the user's selection");
   fail = false;
-  elements(render(), "button").find(button => text(button) === "Reload sources").props.onClick();
+  elements(render(), "button").find(button => text(button) === "Save Changes").props.onClick();
   await new Promise(resolve => setImmediate(resolve));
+  assert.equal(saves.at(-1)[0].length, 1, "Only the edited project is saved");
+  assert.equal(saves.at(-1)[0][0].changes.length, 2, "Both changed sources are included");
   assert.equal(loaded.exports.projectOwnership({ ownership_sources: ["MYCOI", "MANUAL"] }), "BOTH");
   assert.equal(loaded.exports.projectOwnership({ ownership_sources: ["PROCORE", "MYCOI", "MANUAL"] }), "MANUAL + MYCOI + PROCORE");
   assert.equal(JSON.stringify({ projects, assignments }), before, "Frozen inputs and ownership remain unchanged");
-  elements(render(), "button").find(button => text(button) === "Close").props.onClick();
+  elements(render(), "button").find(button => text(button) === "Cancel").props.onClick();
   markup = renderToStaticMarkup(render());
 } finally {
   if (previousDocument === undefined) delete globalThis.document; else globalThis.document = previousDocument;
@@ -136,5 +128,5 @@ try {
       assert.ok(bounds.width > 0 && bounds.width < width);
     }
   }
-  console.log("PASS: natural ordering, read-only normal view, four source controls, last-source confirmation, inactive exclusions, unavailable evidence, save errors and responsive 320–1536px rows; isolated with no network/database access.");
+  console.log("PASS: draft-only edits, confirmation, unsaved cancellation, changed-only batch, save failure retention and responsive layout; isolated with no network/database access.");
 } finally { await browser.close(); }

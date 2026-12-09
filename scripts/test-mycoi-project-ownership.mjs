@@ -367,6 +367,65 @@ try {
   await assert.rejects(db.query("UPDATE project_assignment_source_controls SET excluded=false"), /permission denied/);
   await db.exec("RESET ROLE");
   console.log("PASS: four-source controls, exclusion persistence, full snapshot absence, authorization, confirmation, history, audit and stale-state guards");
+  const batchMigration = read("supabase/20261224_project_assignment_batch_save.sql");
+  await assert.rejects(db.exec(batchMigration.replace(/COMMIT;\s*$/, "SELECT 1/0; COMMIT;")), /division by zero/);
+  await db.exec("ROLLBACK");
+  await db.exec(batchMigration);
+  const currentBatchAssignment = await controlled();
+  const currentBatchControls = (await db.query("SELECT source,present,excluded,revision FROM project_assignment_source_controls WHERE contractor_id=$1 AND project_id=1 ORDER BY source", [subject])).rows;
+  const batch = [{ project_id: 1, expected_assignment_id: currentBatchAssignment.id, expected_sources: currentBatchAssignment.ownership_sources,
+    expected_controls: currentBatchControls, changes: [{ source: "MANUAL", included: true }, { source: "MERGE", included: false }] }];
+  await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [actor]);
+  await db.exec("SET ROLE authenticated");
+  await db.query("SELECT save_project_assignment_controls($1,$2::jsonb,false)", [subject, JSON.stringify(batch)]);
+  await db.exec("RESET ROLE");
+  assert.deepEqual((await controlled()).ownership_sources, ["MANUAL"], "Batch adds before removing the old last source");
+  assert.equal((await db.query("SELECT count(*)::int n FROM contractor_projects WHERE contractor_id=$1 AND project_id=1 AND NOT active", [subject])).rows[0].n, 1);
+  await db.query("SELECT set_project_assignment_source($1,2,'MANUAL',true)", [subject]);
+  const projectChange = async (projectId, changes, contractor = subject) => {
+    const active = (await db.query("SELECT id,ownership_sources FROM contractor_projects WHERE contractor_id=$1 AND project_id=$2 AND active", [contractor,projectId])).rows[0];
+    const savedControls = (await db.query("SELECT source,present,excluded,revision FROM project_assignment_source_controls WHERE contractor_id=$1 AND project_id=$2 ORDER BY source", [contractor,projectId])).rows;
+    return { project_id: projectId, expected_assignment_id: active?.id ?? null, expected_sources: active?.ownership_sources ?? [], expected_controls: savedControls, changes };
+  };
+  const saveBatch = async (items, confirmed = false, user = actor, contractor = subject) => {
+    await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
+    await db.exec("SET ROLE authenticated");
+    try { return await db.query("SELECT save_project_assignment_controls($1,$2::jsonb,$3)", [contractor,JSON.stringify(items),confirmed]); }
+    finally { await db.exec("RESET ROLE"); }
+  };
+  const removeBoth = [await projectChange(1,[{ source: "MANUAL", included: false }]), await projectChange(2,[{ source: "MANUAL", included: false }])];
+  await assert.rejects(saveBatch(removeBoth), /requires confirmation/);
+  assert.ok(await controlled());
+  await assert.rejects(saveBatch(removeBoth, true, "00000000-0000-0000-0000-000000000002"), /permission/);
+  await db.exec(`CREATE FUNCTION fixture_fail_batch_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN IF NEW.action='PROJECT_SOURCE_EXCLUDED' AND NEW.details->>'project_id'='2'
+      THEN RAISE EXCEPTION 'synthetic second-project audit failure'; END IF; RETURN NEW; END $$;
+    CREATE TRIGGER fixture_fail_batch_audit BEFORE INSERT ON administration_audit_log
+      FOR EACH ROW EXECUTE FUNCTION fixture_fail_batch_audit();`);
+  await assert.rejects(saveBatch(removeBoth, true), /synthetic second-project audit failure/);
+  assert.ok(await controlled(), "A late failure rolls back the first project");
+  assert.ok((await db.query("SELECT id FROM contractor_projects WHERE contractor_id=$1 AND project_id=2 AND active", [subject])).rows.length);
+  await db.exec("DROP TRIGGER fixture_fail_batch_audit ON administration_audit_log");
+  await db.query("SELECT set_project_assignment_source($1,2,'PROCORE',true)", [subject]);
+  await db.query("SELECT set_project_assignment_source($1,2,'PROCORE',false)", [subject]);
+  await assert.rejects(saveBatch(removeBoth, true), /source evidence changed/);
+  assert.ok(await controlled(), "A stale later project prevents earlier project writes");
+  const freshBatch = [await projectChange(1,[{ source: "MANUAL", included: false }]), await projectChange(2,[{ source: "MANUAL", included: false }])];
+  await saveBatch(freshBatch, true);
+  assert.equal(await controlled(), undefined);
+  assert.equal((await db.query("SELECT count(*)::int n FROM contractor_projects WHERE contractor_id=$1 AND project_id IN (1,2) AND active", [subject])).rows[0].n, 0);
+  assert.equal((await db.query("SELECT registration_number FROM compliance_records WHERE contractor_id=$1", [subject])).rows[0].registration_number, "SYN-PWC");
+  const movingSubject = (await db.query("INSERT INTO contractors(company_name) VALUES('Synthetic Batch Move') RETURNING id")).rows[0].id;
+  await db.query("SELECT set_project_assignment_source($1,1,'MANUAL',true)", [movingSubject]);
+  await db.exec(`CREATE FUNCTION nj_pwc_reconcile_monitoring_eligibility(integer,integer) RETURNS void LANGUAGE plpgsql AS $$
+    BEGIN IF NOT EXISTS (SELECT 1 FROM contractor_projects WHERE contractor_id=$1 AND active)
+      THEN RAISE EXCEPTION 'synthetic eligibility gap'; END IF; END $$;`);
+  await saveBatch([await projectChange(1,[{ source: "MANUAL", included: false }],movingSubject),
+    await projectChange(2,[{ source: "MANUAL", included: true }],movingSubject)], true, actor, movingSubject);
+  assert.deepEqual((await db.query("SELECT project_id FROM contractor_projects WHERE contractor_id=$1 AND active", [movingSubject])).rows, [{ project_id: 2 }]);
+  await db.exec("DROP FUNCTION nj_pwc_reconcile_monitoring_eligibility(integer,integer)");
+  console.log("PASS: batch confirmation, permissions, late-failure rollback, stale evidence and atomic multi-project save");
+  console.log("PASS: isolated atomic batch migration and source replacement without ending the active period");
   console.log("PASS: isolated migration/rollback, protected backfill, effective MANUAL OR MYCOI, BOTH, manual retain/remove, global absence removals, no-insurance snapshot, audit identity/activity, historical insurance retained, direct writes denied");
   console.log("PASS: unaccepted/partial/unresolved/ignored snapshots cannot synchronize; stale acceptance rejected; audit failure atomically rolls back source ownership, insurance import and history");
   console.log("PASS: explicit Add only; shared-name duplicate normalization; duplicate aliases blocked; Add permissions; transactional creation/mapping/policy/snapshot/history and audit rollback; immutable MYCOI/MANUAL/unknown creation provenance; MYCOI/PROCORE source-only removal");

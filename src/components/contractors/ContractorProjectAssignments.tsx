@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Assignment, Project } from "@/types/database";
-import type { AssignmentSource, AssignmentSourceControl } from "@/services/assignments";
+import type { AssignmentControlSnapshot, AssignmentProjectChange, AssignmentSource } from "@/services/assignments";
 import styles from "./ContractorProjectAssignments.module.css";
 
 export function projectOwnership(assignment: Pick<Assignment, "ownership_sources">): string {
@@ -19,28 +19,30 @@ function Sources({ sources }: { sources: string[] }) {
   return sources.length ? <span className={styles.sources}>{[...managedSources, ...sources.filter((source) => !(source in sourceLabels))].filter((source) => sources.includes(source)).map((source) => <span key={source} className={styles.source}>{sourceLabels[source] ?? source}</span>)}</span> : <span className="text-slate-400">—</span>;
 }
 
-export default function ContractorProjectAssignments({ contractorName, projects, assignments, canAdd, canEdit, onLoadControls, onToggle }: {
+export default function ContractorProjectAssignments({ contractorName, projects, assignments, canAdd, canEdit, onLoadControls, onSave }: {
   contractorName: string;
   projects: Project[];
   assignments: Assignment[];
   canAdd: boolean;
   canEdit: boolean;
-  onLoadControls: () => Promise<AssignmentSourceControl[]>;
-  onToggle: (project: Project, source: AssignmentSource, included: boolean, expectedSources: string[], confirmLast: boolean) => Promise<AssignmentSourceControl[]>;
+  onLoadControls: () => Promise<AssignmentControlSnapshot>;
+  onSave: (changes: AssignmentProjectChange[], confirmLast: boolean) => Promise<void>;
 }) {
   const [managementOpen, setManagementOpen] = useState(false);
   const [assignedSearch, setAssignedSearch] = useState("");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "manual" | "not-manual" | "excluded">("all");
   const [page, setPage] = useState(1);
-  const [controls, setControls] = useState<AssignmentSourceControl[] | null>(null);
+  const [snapshot, setSnapshot] = useState<AssignmentControlSnapshot | null>(null);
+  const [draft, setDraft] = useState<Record<string, boolean>>({});
   const [controlsLoading, setControlsLoading] = useState(false);
   const [controlsError, setControlsError] = useState("");
-  const [savingIds, setSavingIds] = useState<Set<number>>(new Set());
-  const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
-  const inFlight = useRef(new Set<number>());
+  const [saveMessage, setSaveMessage] = useState("");
+  const [saving, setSaving] = useState(false);
+  const inFlight = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const manageButton = useRef<HTMLButtonElement>(null);
+  const changedKeys = Object.keys(draft);
   useEffect(() => {
     if (!managementOpen) return;
     const element = dialog.current;
@@ -54,6 +56,12 @@ export default function ContractorProjectAssignments({ contractorName, projects,
       opener?.focus();
     };
   }, [managementOpen]);
+  useEffect(() => {
+    if (!managementOpen || changedKeys.length === 0) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [managementOpen, changedKeys.length]);
 
   const sortedProjects = [...projects].sort((left, right) =>
     left.project_number.localeCompare(right.project_number, "en", { numeric: true, sensitivity: "base" }));
@@ -62,6 +70,8 @@ export default function ContractorProjectAssignments({ contractorName, projects,
     `${number ?? ""} ${name ?? ""}`.toLowerCase().includes(term.trim().toLowerCase());
   const visibleAssignments = [...assignments].sort((left, right) => (left.projects?.project_number ?? "").localeCompare(right.projects?.project_number ?? "", "en", { numeric: true }))
     .filter((assignment) => matches(assignment.projects?.project_number, assignment.projects?.project_name, assignedSearch));
+  const controls = snapshot?.controls;
+  const baselineByProject = new Map((snapshot?.assignments ?? []).map((assignment) => [assignment.project_id, assignment]));
   const manualCount = projects.filter((project) => byProject.get(project.id)?.manual_owned).length;
   const excludedCount = projects.filter((project) => controls?.some((control) => control.project_id === project.id && control.excluded)).length;
   const filteredProjects = sortedProjects.filter((project) => matches(project.project_number, project.project_name, search)
@@ -75,35 +85,81 @@ export default function ContractorProjectAssignments({ contractorName, projects,
   const loadControls = async () => {
     setControlsLoading(true);
     setControlsError("");
-    try { setControls(await onLoadControls()); setRowErrors({}); }
+    try { setSnapshot(await onLoadControls()); setDraft({}); }
     catch (reason) {
-      setControls(null);
+      setSnapshot(null);
       setControlsError(reason instanceof Error ? reason.message : "Unable to load assignment sources.");
     } finally { setControlsLoading(false); }
   };
-  const toggle = async (project: Project, source: AssignmentSource) => {
-    if (inFlight.current.has(project.id)) return;
-    const assignment = byProject.get(project.id);
-    const expectedSources = assignment?.ownership_sources ?? [];
-    const included = !expectedSources.includes(source);
-    const confirmLast = !included && expectedSources.length === 1;
-    if (confirmLast && !window.confirm(`Remove assignment to ${project.project_number} — ${project.project_name}? ${sourceLabels[source]} is the last ownership source. Continuing will remove this contractor's assignment to this project.`)) return;
-    const control = controls?.find((item) => item.project_id === project.id && item.source === source);
-    if (included && control?.excluded && !control.present && !window.confirm(`${sourceLabels[source]} is not currently reported for ${project.project_number}. Clear the exclusion and allow future imports to add this source? No assignment will be created now.`)) return;
-    inFlight.current.add(project.id);
-    setSavingIds(new Set(inFlight.current));
-    setRowErrors((previous) => ({ ...previous, [project.id]: "" }));
+  const closeManagement = () => {
+    if (saving || (changedKeys.length > 0 && !window.confirm("Discard unsaved assignment changes?"))) return;
+    setManagementOpen(false);
+    setDraft({});
+    setSaveMessage("");
+  };
+  const toggle = (project: Project, source: AssignmentSource) => {
+    const key = `${project.id}:${source}`;
+    const original = baselineByProject.get(project.id)?.ownership_sources.includes(source) ?? false;
+    const next = !(draft[key] ?? original);
+    setDraft((previous) => {
+      const updated = { ...previous };
+      if (next === original) delete updated[key];
+      else updated[key] = next;
+      return updated;
+    });
+    setControlsError("");
+    setSaveMessage("");
+  };
+  const save = async () => {
+    if (!snapshot || inFlight.current || changedKeys.length === 0) return;
+    const changedProjectIds = [...new Set(changedKeys.map((key) => Number(key.split(":")[0])))];
+    const changes: AssignmentProjectChange[] = changedProjectIds.map((projectId) => {
+      const assignment = baselineByProject.get(projectId);
+      return {
+        project_id: projectId,
+        expected_assignment_id: assignment?.id ?? null,
+        expected_sources: assignment?.ownership_sources ?? [],
+        expected_controls: snapshot.controls.filter((control) => control.project_id === projectId)
+          .map(({ source, present, excluded, revision }) => ({ source, present, excluded, revision }))
+          .sort((left, right) => left.source < right.source ? -1 : left.source > right.source ? 1 : 0),
+        changes: managedSources.filter((source) => `${projectId}:${source}` in draft)
+          .map((source) => ({ source, included: draft[`${projectId}:${source}`] })),
+      };
+    });
+    const endingProjects = changes.filter((item) => {
+      const effective = new Set(item.expected_sources);
+      for (const change of item.changes) {
+        if (!change.included) effective.delete(change.source);
+        else if (change.source === "MANUAL" || item.expected_controls.find((control) => control.source === change.source)?.present) effective.add(change.source);
+      }
+      return item.expected_sources.length > 0 && effective.size === 0;
+    });
+    const confirmLast = endingProjects.length > 0;
+    if (confirmLast && !window.confirm(`Remove the last assignment source from ${endingProjects.length} project${endingProjects.length === 1 ? "" : "s"}? The contractor will no longer be assigned to ${endingProjects.length === 1 ? "that project" : "those projects"}.`)) return;
+    const noEvidence = changes.some((item) => item.changes.some((change) => change.included && change.source !== "MANUAL"
+      && item.expected_controls.some((control) => control.source === change.source && control.excluded && !control.present)));
+    if (noEvidence && !window.confirm("Some excluded sources have no current evidence. Clearing their exclusions allows future imports to add them; no assignment will be created for those sources now. Continue?")) return;
+    inFlight.current = true;
+    setSaving(true);
+    setControlsError("");
+    setSaveMessage("");
     try {
-      const updated = await onToggle(project, source, included, expectedSources, confirmLast);
-      setControls((previous) => previous ? [...previous.filter((control) => control.project_id !== project.id), ...updated.filter((control) => control.project_id === project.id)] : null);
+      await onSave(changes, confirmLast);
     } catch (reason) {
-      setControls(null);
-      setRowErrors((previous) => ({ ...previous, [project.id]: reason instanceof Error ? reason.message : "Unable to update assignment source." }));
-      setControlsError("Reload assignment sources before making further changes.");
-    } finally {
-      inFlight.current.delete(project.id);
-      setSavingIds(new Set(inFlight.current));
+      setControlsError(`Save could not be confirmed. Your selections are unchanged. ${reason instanceof Error ? reason.message : "Review and try again."}`);
+      inFlight.current = false;
+      setSaving(false);
+      return;
     }
+    setDraft({});
+    setSaveMessage("Assignment changes saved.");
+    try { setSnapshot(await onLoadControls()); }
+    catch (reason) {
+      setSnapshot(null);
+      setControlsError(`Changes were saved, but the latest assignments could not be loaded. ${reason instanceof Error ? reason.message : "Reload sources."}`);
+    }
+    inFlight.current = false;
+    setSaving(false);
   };
 
   return <div className={styles.container}>
@@ -113,7 +169,7 @@ export default function ContractorProjectAssignments({ contractorName, projects,
     </div>
     <div className={styles.controls}>
       <input type="search" aria-label="Search assigned projects" placeholder="Search assigned projects..." value={assignedSearch} onChange={(event) => setAssignedSearch(event.target.value)} />
-      <button ref={manageButton} type="button" onClick={() => { setManagementOpen(true); void loadControls(); }} className={styles.button}>Manage Project Assignments</button>
+      <button ref={manageButton} type="button" onClick={() => { setManagementOpen(true); setSaveMessage(""); void loadControls(); }} className={styles.button}>Manage Project Assignments</button>
     </div>
     <div className={styles.assignmentList}>
       <div className={styles.assignmentColumns} aria-hidden="true"><span>Project Number / Name</span><span>Source</span><span>Assignment Status</span></div>
@@ -123,12 +179,13 @@ export default function ContractorProjectAssignments({ contractorName, projects,
       </div>)}
       {!visibleAssignments.length ? <p className="py-5 text-xs text-slate-500">{assignments.length ? "No assigned projects match your search." : "No active project assignments."}</p> : null}
     </div>
-    {managementOpen ? createPortal(<dialog ref={dialog} aria-modal="true" aria-labelledby="manage-projects-heading" aria-describedby="assignment-source-notice" onCancel={(event) => { event.preventDefault(); setManagementOpen(false); }} className={styles.dialog}>
+    {managementOpen ? createPortal(<dialog ref={dialog} aria-modal="true" aria-labelledby="manage-projects-heading" aria-describedby="assignment-source-notice" onCancel={(event) => { event.preventDefault(); closeManagement(); }} className={styles.dialog}>
       <header className={styles.modalHeader}><h2 id="manage-projects-heading">Manage Project Assignments</h2><p>Assignment sources for {contractorName}</p></header>
       <div className={styles.modalBody}>
-        <div id="assignment-source-notice" className={styles.notice}><strong>Assignment sources</strong><p>Changes are saved immediately. Excluded sources remain excluded during imports; source history is retained.</p></div>
+        <div id="assignment-source-notice" className={styles.notice}><strong>Assignment sources</strong><p>Excluded sources remain excluded during imports; source history is retained.</p></div>
         {controlsLoading ? <p role="status" className={styles.saving}>Loading assignment sources...</p> : null}
-        {controlsError ? <div role="alert" className={styles.error}>{controlsError} <button type="button" className={styles.button} onClick={() => void loadControls()}>Reload sources</button></div> : null}
+        {controlsError ? <div role="alert" className={styles.error}>{controlsError} <button type="button" disabled={saving} className={styles.button} onClick={() => { if (!changedKeys.length || window.confirm("Discard unsaved assignment changes and reload sources?")) void loadControls(); }}>Reload sources</button></div> : null}
+        {saveMessage ? <p role="status" className={styles.success}>{saveMessage}</p> : null}
         <div className={styles.controls}>
           <input type="search" aria-label="Search projects" placeholder="Search projects..." value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} />
           <div className={styles.filters} role="group" aria-label="Assignment filters">{([
@@ -137,16 +194,17 @@ export default function ContractorProjectAssignments({ contractorName, projects,
         </div>
         <div className={styles.tableScroll}><table className={styles.table}><thead><tr>{["Project Number / Name", "Manual", "Procore", "myCOI", "Merge", "Project Status"].map((heading) => <th key={heading}>{heading}</th>)}</tr></thead><tbody>
           {pageProjects.map((project) => {
-            const assignment = byProject.get(project.id);
+            const assignment = baselineByProject.get(project.id);
             return <tr key={project.id}>
-              <td><strong>{project.project_number} · {project.project_name}</strong>{savingIds.has(project.id) ? <span role="status" className={styles.saving}>Saving...</span> : null}{rowErrors[project.id] ? <p role="alert" className={styles.error}>{rowErrors[project.id]}</p> : null}</td>
+              <td><strong>{project.project_number} · {project.project_name}</strong></td>
               {managedSources.map((source) => {
-                const active = assignment?.ownership_sources.includes(source) ?? false;
+                const original = assignment?.ownership_sources.includes(source) ?? false;
+                const active = draft[`${project.id}:${source}`] ?? original;
                 const control = controls?.find((item) => item.project_id === project.id && item.source === source);
                 const canRestore = source === "MANUAL" || Boolean(control?.excluded);
-                const description = active ? "Active" : control?.excluded ? control.present ? "Excluded" : "Excluded; no current source evidence" : "Not present";
-                const permitted = active ? canEdit : canAdd;
-                return <td key={source} data-label={sourceLabels[source]}><label className={styles.sourceControl} title={permitted ? description : `Project ${active ? "Edit" : "Add"} permission required`}><input type="checkbox" aria-label={`${source} ${project.project_number}`} checked={active} disabled={!controls || controlsLoading || savingIds.has(project.id) || !permitted || (!active && !canRestore)} onChange={() => void toggle(project, source)} /><span>{description}</span></label></td>;
+                const description = active !== original ? active ? "Pending restore" : "Pending exclusion" : active ? "Active" : control?.excluded ? control.present ? "Excluded" : "Excluded; no current source evidence" : "Not present";
+                const permitted = original ? canEdit : canAdd;
+                return <td key={source} data-label={sourceLabels[source]}><label className={styles.sourceControl} title={permitted ? description : `Project ${original ? "Edit" : "Add"} permission required`}><input type="checkbox" aria-label={`${source} ${project.project_number}`} checked={active} disabled={!snapshot || controlsLoading || saving || !permitted || (!original && !canRestore)} onChange={() => toggle(project, source)} /><span>{description}</span></label></td>;
               })}
               <td data-label="Project Status">{project.status}</td>
             </tr>;
@@ -154,7 +212,7 @@ export default function ContractorProjectAssignments({ contractorName, projects,
         </tbody></table>{!pageProjects.length ? <p className="p-4 text-xs text-slate-500">No projects match your search and filter.</p> : null}</div>
         <div className={styles.pagination}><span>{filteredProjects.length ? `${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, filteredProjects.length)} of ${filteredProjects.length}` : "0 projects"} · Page {currentPage} of {totalPages}</span><div><button type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>Previous</button><button type="button" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>Next</button></div></div>
       </div>
-      <footer className={styles.modalFooter}><p>Changes are saved immediately.</p><button type="button" className={styles.button} onClick={() => setManagementOpen(false)}>Close</button></footer>
+      <footer className={styles.modalFooter}><p>{changedKeys.length ? `${changedKeys.length} unsaved source change${changedKeys.length === 1 ? "" : "s"}` : "No unsaved changes"}</p><div className={styles.footerActions}><button type="button" disabled={saving} className={styles.button} onClick={closeManagement}>Cancel</button><button type="button" disabled={saving || controlsLoading || !snapshot || changedKeys.length === 0} className={styles.button} onClick={() => void save()}>{saving ? "Saving..." : "Save Changes"}</button></div></footer>
     </dialog>, document.body) : null}
   </div>;
 }

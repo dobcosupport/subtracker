@@ -223,7 +223,7 @@ import DeactivateContractorDialog from "@/components/contractors/DeactivateContr
 import ContractorContactsSection from "@/components/contractors/ContractorContactsSection";
 import { useSessionProfile } from "@/components/SessionContext";
 import { getActivityForContractor, logContractorStatusChange } from "@/services/activity";
-import { getAssignmentHistoryForContractor, getAssignmentsForContractor, getAssignmentSourceControls, setAssignmentSourceControl, type AssignmentSource } from "@/services/assignments";
+import { getAssignmentHistoryForContractor, getAssignmentsForContractor, getAssignmentSourceControls, saveAssignmentSourceControls, type AssignmentProjectChange } from "@/services/assignments";
 import { archiveComplianceRecord, createComplianceRecord, getComplianceHistoryForContractor, getComplianceTypes, getSyncedComplianceRecordsForContractor, updateComplianceRecord, type SyncedComplianceRecord } from "@/services/compliance";
 import { getContractorById, updateContractor } from "@/services/contractors";
 import { getContractorContacts } from "@/services/contractorContacts";
@@ -701,26 +701,20 @@ export default function ContractorDetailPage() {
   };
   const activate = async () => { setSaving(true); const { error: updateError } = await updateContractor(contractorId, { active: true }); if (updateError) { setError(updateError.message); setSaving(false); return; } await logContractorStatusChange(contractorId, contractor?.company_name ?? "Contractor", "Inactive", "Active"); await loadDetails(); setConfirmingDeactivate(false); setSaving(false); setSuccess("Contractor activated successfully. All history and records preserved."); };
   const openComplianceCreate = () => { setEditingRecord(null); setComplianceForm({ compliance_type_id: "", registration_number: "", effective_date: "", expiration_date: "" }); setComplianceError(null); setComplianceModalOpen(true); };
-  const refreshProjectAssignments = async (projectId?: number) => {
+  const refreshProjectAssignments = async () => {
     const [current, history, controls] = await Promise.all([
       getAssignmentsForContractor(contractorId), getAssignmentHistoryForContractor(contractorId), getAssignmentSourceControls(contractorId),
     ]);
     if (current.error || history.error || controls.error || !controls.data) {
       throw new Error(`Unable to refresh assignment sources. ${current.error?.message || history.error?.message || controls.error?.message || "Reload and try again."}`);
     }
-    if (projectId === undefined) {
-      setAssignments(current.data ?? []);
-      setAssignmentHistory(history.data ?? []);
-    } else {
-      setAssignments((previous) => [...previous.filter((item) => item.project_id !== projectId), ...(current.data ?? []).filter((item) => item.project_id === projectId)]);
-      setAssignmentHistory((previous) => [...previous.filter((item) => item.project_id !== projectId), ...(history.data ?? []).filter((item) => item.project_id === projectId)]);
-    }
-    return controls.data;
+    setAssignments(current.data ?? []);
+    setAssignmentHistory(history.data ?? []);
+    return { assignments: current.data ?? [], controls: controls.data };
   };
-  const toggleProjectAssignment = async (project: Project, source: AssignmentSource, included: boolean, expectedSources: string[], confirmLast: boolean) => {
-    const { error: toggleError } = await setAssignmentSourceControl(contractorId, project.id, source, included, expectedSources, confirmLast);
-    if (toggleError) throw new Error(toggleError.message);
-    return refreshProjectAssignments(project.id);
+  const saveProjectAssignments = async (changes: AssignmentProjectChange[], confirmLast: boolean) => {
+    const { error: saveError } = await saveAssignmentSourceControls(contractorId, changes, confirmLast);
+    if (saveError) throw new Error(saveError.message);
   };
   const toggleTieredSub = async (company: Contractor) => {
     setTieredSubsError(null);
@@ -950,7 +944,7 @@ export default function ContractorDetailPage() {
 
         <div id="view-projects" role="tabpanel" aria-labelledby="tab-projects" hidden={activeSection !== "projects"} className={styles.workspaceView}>
         <section id="projects" className={`${styles.panel} ${styles.sectionAnchor} rounded-xl border p-4 sm:p-5`}>
-          <ContractorProjectAssignments key={contractorId} contractorName={contractor.company_name} projects={activeProjects} assignments={assignments} canAdd={profile.system_administrator || Boolean(projectPermission?.can_add)} canEdit={profile.system_administrator || Boolean(projectPermission?.can_edit)} onLoadControls={refreshProjectAssignments} onToggle={toggleProjectAssignment} />
+          <ContractorProjectAssignments key={contractorId} contractorName={contractor.company_name} projects={activeProjects} assignments={assignments} canAdd={profile.system_administrator || Boolean(projectPermission?.can_add)} canEdit={profile.system_administrator || Boolean(projectPermission?.can_edit)} onLoadControls={refreshProjectAssignments} onSave={saveProjectAssignments} />
         </section>
         </div>
 

@@ -478,6 +478,21 @@ try {
   assert.deepEqual(await rows("SELECT * FROM compliance_records ORDER BY id"), complianceBeforeSourceControl,
     "Source changes and terminal project guards preserve company-level compliance");
   console.log("PASS: source controls preserve lifecycle periods and actors, respect completed-project guards, and leave company compliance untouched.");
+  await db.exec(read("supabase/20261224_project_assignment_batch_save.sql"));
+  await db.exec("INSERT INTO projects(id,project_number,project_name,status,public_works) VALUES(16,'BATCH-16','Synthetic batch old','Active',true),(17,'BATCH-17','Synthetic batch new','Active',true)");
+  await db.query("SELECT set_project_assignment_source(1,16,'MANUAL',true)");
+  const batchSnapshot = async (projectId, changes) => {
+    const active = await one("SELECT id,ownership_sources FROM contractor_projects WHERE contractor_id=1 AND project_id=$1 AND active", [projectId]);
+    return { project_id: projectId, expected_assignment_id: active?.id ?? null, expected_sources: active?.ownership_sources ?? [],
+      expected_controls: await rows("SELECT source,present,excluded,revision FROM project_assignment_source_controls WHERE contractor_id=1 AND project_id=$1 ORDER BY source", [projectId]), changes };
+  };
+  const lifecycleBatch = [await batchSnapshot(16, [{ source: "MANUAL", included: false }]),
+    await batchSnapshot(17, [{ source: "MANUAL", included: true }])];
+  await db.query("SELECT save_project_assignment_controls(1,$1::jsonb,true)", [JSON.stringify(lifecycleBatch)]);
+  assert.ok((await one("SELECT ended_at FROM contractor_projects WHERE contractor_id=1 AND project_id=16 AND NOT active")).ended_at);
+  assert.equal((await one("SELECT active FROM contractor_projects WHERE contractor_id=1 AND project_id=17 AND active")).active, true);
+  assert.deepEqual(await rows("SELECT * FROM compliance_records ORDER BY id"), complianceBeforeSourceControl);
+  console.log("PASS: atomic source batch respects project lifecycle and preserves company compliance.");
 
   const mergeDb = new PGlite();
   try {
