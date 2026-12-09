@@ -6,7 +6,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 
 function codeMetadata() {
-  const files = [path.join(__dirname, "worker.js"), __filename];
+  const files = [path.join(__dirname, "worker.js"), path.join(__dirname, "endpoint.js"), __filename];
   const hash = crypto.createHash("sha256");
   let modified = 0;
   for (const file of files) {
@@ -51,7 +51,7 @@ function createHealthMonitor(config, browserConnected, log, sanitize, dependenci
           loaded_hash: loaded.hash, current_hash: current.hash, file_modified_at: current.modified,
           ...(event || {}),
         };
-        const response = await transport(`${config.baseUrl}/api/integrations/compliance-sync/worker-health`, {
+        const response = await transport(`${config.baseUrl}${config.apiRoot || "/api/integrations/compliance-sync"}/worker-health`, {
           method: "POST",
           headers: { "x-subtracker-rpa-key": config.rpaKey, "Content-Type": "application/json" },
           body: JSON.stringify(payload), signal: AbortSignal.timeout(5000),

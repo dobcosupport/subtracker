@@ -4,7 +4,8 @@ A persistent **Node.js + Playwright** worker that polls SubTracker for pending N
 
 > This is the production implementation of the extraction method proven during live testing (Playwright frame iteration + table read). **It is not a Power Automate Desktop flow.**
 
-The worker communicates only with the SubTracker integration endpoints. SubTracker itself may run locally, in GitHub, or hosted on Vercel — the worker reaches it via `SUBTRACKER_BASE_URL` over HTTPS.
+The production worker uses a separately configured, approved HTTPS origin and
+guarded production integration endpoints. Development mode uses loopback only.
 
 ---
 
@@ -23,7 +24,9 @@ The worker communicates only with the SubTracker integration endpoints. SubTrack
    ```
 
    Edit `.env`:
-   - `SUBTRACKER_BASE_URL` — e.g. `http://localhost:3000` (local) or your Vercel URL
+   - `NJ_PWC_ENVIRONMENT` — explicitly `production` or `development`
+   - `NJ_PWC_PRODUCTION_BASE_URL` — `https://subtracker-one-pied.vercel.app` in production
+   - `SUBTRACKER_BASE_URL` — HTTP loopback origin, used only in development mode
    - `COMPLIANCE_SYNC_RPA_KEY` — the real shared secret
    - `NJ_PWC_REPORT_URL` — the NJ PWC Power BI report URL
    - `POLL_INTERVAL_SECONDS` — default `30`
@@ -54,7 +57,23 @@ node worker.js
 
 A visible Chromium window opens per request so you can observe the search.
 
-**Production:** after the flow is validated, set `HEADLESS=true` in `.env` and run `node worker.js` (or `.\start-worker.ps1`).
+**Production:** after the flow is validated and the guarded application routes
+are deployed, set `HEADLESS=true` in `.env` and run `node worker.js` (or
+`.\start-worker.ps1`). Do not change the currently running worker until the
+planned cutover is approved.
+
+The worker requires the approved production origin, rejects redirects, and
+authenticates a read-only identity check before any health or queue operation.
+The new production-only routes reject every request unless Vercel reports the
+production environment and the server's Supabase URL is the approved production
+project. They reuse the existing RPA authentication and processing handlers.
+Until these routes are deployed, the identity check fails closed and the new
+worker cannot start. A rejected RPA key can create an authentication audit
+entry; do not probe with unverified credentials. Production configuration and
+credentials remain in the worker's existing protected `.env`, not in source.
+Changing localhost or its database does not change the production endpoint.
+Development mode is for synthetic data only: verify the loopback application's
+database before use, since localhost can itself be connected to production.
 
 Stop with `Ctrl+C`.
 
@@ -99,7 +118,7 @@ merely because a long lookup delays the next queue poll. Queue polling failures
 after returning idle can make the worker unavailable even if its process is alive.
 
 Restart Required compares the running instance's start time with the latest local
-modification time of `worker.js` and `health.js`, and also compares their combined
+modification time of `worker.js`, `endpoint.js` and `health.js`, and also compares their combined
 loaded/current SHA-256 hash. A timestamp-preserving code change still requires
 restart. Report timestamps need a correctly synchronized worker host clock.
 Restart Required makes overall health Degraded but does not itself block searches.

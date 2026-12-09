@@ -15,11 +15,12 @@
 
 "use strict";
 
+/* eslint-disable @typescript-eslint/no-require-imports -- The standalone worker package is CommonJS. */
 const fs = require("fs");
 const path = require("path");
 const { chromium } = require("playwright");
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- The standalone worker package is CommonJS.
 const { createHealthMonitor } = require("./health");
+const { resolveEndpoint, createWorkerFetch, verifyProductionEndpoint } = require("./endpoint");
 
 // ---------------------------------------------------------------------
 // Environment / config
@@ -27,7 +28,8 @@ const { createHealthMonitor } = require("./health");
 loadEnvFile(path.join(__dirname, ".env"));
 
 const CONFIG = {
-  baseUrl: (process.env.SUBTRACKER_BASE_URL || "").replace(/\/+$/, ""),
+  baseUrl: "",
+  apiRoot: "",
   rpaKey: process.env.COMPLIANCE_SYNC_RPA_KEY || "",
   reportUrl: process.env.NJ_PWC_REPORT_URL || "",
   pollIntervalSeconds: Math.max(5, Number(process.env.POLL_INTERVAL_SECONDS) || 30),
@@ -41,6 +43,7 @@ const MAX_CANDIDATES = 50;
 const SEARCH_APPLY_TIMEOUT_MS = 60000;
 const RETRY_DELAYS_MS = [5000, 15000, 45000];
 let healthMonitor = null;
+let workerFetch = null;
 
 // Search reliability (bounded; no unlimited retry loops).
 const INPUT_ATTEMPTS = 3; // fill/verify/Enter attempts per page
@@ -121,8 +124,8 @@ function authHeaders() {
 }
 
 async function queueAction(action, requestId) {
-  const url = `${CONFIG.baseUrl}/api/integrations/compliance-sync/search-requests`;
-  const res = await fetch(url, {
+  const url = `${CONFIG.baseUrl}${CONFIG.apiRoot}/search-requests`;
+  const res = await workerFetch(url, {
     method: "POST", headers: authHeaders(),
     body: JSON.stringify({ action, worker_instance_id: healthMonitor.instanceId, search_request_id: requestId }),
     signal: AbortSignal.timeout(15000),
@@ -507,8 +510,8 @@ async function searchAndExtract(browser, searchTerm, ctx) {
 // ---------------------------------------------------------------------
 // Result submission — idempotent by search_request_id; retry POST only.
 // ---------------------------------------------------------------------
-async function submitResults(requestId, resultStatus, candidates, errorMessage, searchVariation, workerInstanceId) {
-  const url = `${CONFIG.baseUrl}/api/integrations/compliance-sync/search-requests`;
+async function submitResults(requestId, resultStatus, candidates, errorMessage, searchVariation, workerInstanceId, transport = workerFetch) {
+  const url = `${CONFIG.baseUrl}${CONFIG.apiRoot}/search-requests`;
   const payload = {
     action: "complete",
     worker_instance_id: workerInstanceId,
@@ -523,7 +526,7 @@ async function submitResults(requestId, resultStatus, candidates, errorMessage, 
   let lastError = null;
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
     try {
-      const res = await fetch(url, {
+      const res = await transport(url, {
         method: "POST", headers: authHeaders(), body: JSON.stringify(payload),
         signal: AbortSignal.timeout(15000),
       });
@@ -697,6 +700,7 @@ async function processRequest(browserManager, request) {
   try {
     postResult = await submitResults(requestId, resultStatus, candidates, errorMessage, variationUsed, request.worker_instance_id);
   } catch (err) {
+    if (err && err.fatal) throw err;
     postResult = { ok: false, error: sanitizeMessage(err) };
   }
 
@@ -736,7 +740,7 @@ async function processRequest(browserManager, request) {
 // Enqueue is idempotent per day, so restarts never create duplicate runs.
 // ---------------------------------------------------------------------
 async function postDailySync(body, deps) {
-  const res = await deps.fetch(`${deps.config.baseUrl}/api/integrations/compliance-sync/nj-pwc-daily`, {
+  const res = await deps.fetch(`${deps.config.baseUrl}${deps.config.apiRoot || "/api/integrations/compliance-sync"}/nj-pwc-daily`, {
     method: "POST",
     headers: deps.headers(),
     body: JSON.stringify(body),
@@ -749,7 +753,7 @@ async function postDailySync(body, deps) {
 function createDailySyncScheduler(overrides = {}) {
   const deps = {
     config: CONFIG,
-    fetch: (...args) => fetch(...args),
+    fetch: (...args) => workerFetch(...args),
     headers: authHeaders,
     log: writeLog,
     now: () => new Date(),
@@ -767,6 +771,7 @@ function createDailySyncScheduler(overrides = {}) {
         return result;
       } catch (err) {
         deps.log({ event: "daily_sync_error", action: "poll", message: sanitizeMessage(err) });
+        if (err && err.fatal) throw err;
         return null;
       }
     },
@@ -784,6 +789,7 @@ function createDailySyncScheduler(overrides = {}) {
         return result;
       } catch (err) {
         deps.log({ event: "daily_sync_error", action: "finalize", message: sanitizeMessage(err) });
+        if (err && err.fatal) throw err;
         return null;
       }
     },
@@ -794,18 +800,23 @@ function createDailySyncScheduler(overrides = {}) {
 // Main loop
 // ---------------------------------------------------------------------
 async function main() {
-  if (!CONFIG.baseUrl || !CONFIG.rpaKey || !CONFIG.reportUrl) {
-    console.error("Missing required config. Set SUBTRACKER_BASE_URL, COMPLIANCE_SYNC_RPA_KEY, and NJ_PWC_REPORT_URL in .env.");
+  if (!CONFIG.rpaKey || !CONFIG.reportUrl) {
+    console.error("Missing required config. Set COMPLIANCE_SYNC_RPA_KEY and NJ_PWC_REPORT_URL in .env.");
     process.exit(1);
   }
 
+  const endpoint = resolveEndpoint(process.env);
+  CONFIG.baseUrl = endpoint.baseUrl;
+  CONFIG.apiRoot = endpoint.apiRoot;
+  workerFetch = createWorkerFetch(endpoint);
+  await verifyProductionEndpoint(endpoint, CONFIG.rpaKey);
   ensureLogDir();
   writeLog({ event: "worker_start", headless: CONFIG.headless, poll_interval_seconds: CONFIG.pollIntervalSeconds });
 
   const dailySync = createDailySyncScheduler();
 
   const browserManager = createBrowserManager();
-  healthMonitor = createHealthMonitor(CONFIG, () => Boolean(browserManager.current?.isConnected()), writeLog, sanitizeMessage);
+  healthMonitor = createHealthMonitor(CONFIG, () => Boolean(browserManager.current?.isConnected()), writeLog, sanitizeMessage, { fetch: workerFetch });
   healthMonitor.start();
   await browserManager.ensure();
   healthMonitor.ready();
@@ -853,7 +864,7 @@ async function main() {
       const msg = String((err && err.message) || err);
       writeLog({ event: "poll_error", message: sanitizeMessage(err) });
       healthMonitor.error(sanitizeMessage(err));
-      if (/401|Unauthorized/.test(msg)) {
+      if ((err && err.fatal) || /401|Unauthorized/.test(msg)) {
         await browserManager.close();
         await healthMonitor.stop();
         process.exit(1);

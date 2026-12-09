@@ -23,7 +23,7 @@ if (-not (Test-Path ".env")) {
 
 # Verify required config keys are present (values are never printed).
 $envContent = Get-Content ".env" -Raw
-foreach ($required in @("SUBTRACKER_BASE_URL", "COMPLIANCE_SYNC_RPA_KEY", "NJ_PWC_REPORT_URL")) {
+foreach ($required in @("NJ_PWC_ENVIRONMENT", "COMPLIANCE_SYNC_RPA_KEY", "NJ_PWC_REPORT_URL")) {
     if ($envContent -notmatch [regex]::Escape($required) + "=") {
         Write-Error "Missing required config: $required"
         exit 1

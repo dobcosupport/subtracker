@@ -662,22 +662,19 @@ test("worker: a cancelled start skips the search and returns to queue polling", 
 });
 
 test("worker: result submission includes claim owner and does not retry ownership conflicts", async () => {
-  const originalFetch=global.fetch;
   const posts=[];
-  global.fetch=async (_url,options)=>{
+  const transport=async (_url,options)=>{
     posts.push(JSON.parse(options.body));
     assert.ok(options.signal);
     return Response.json({error:"Claim was manually recovered"},{status:409});
   };
-  try {
-    const result=await worker.submitResults(17,"Website Error",[],"Synthetic failure",null,profile.auth_user_id);
+    const result=await worker.submitResults(17,"Website Error",[],"Synthetic failure",null,profile.auth_user_id,transport);
     assert.equal(result.ok,false); assert.equal(result.status,409);
     assert.deepEqual(posts,[{
       action:"complete",worker_instance_id:profile.auth_user_id,search_request_id:17,
       result_status:"Website Error",candidates:[],error_message:"Synthetic failure",
       source_url:posts[0].source_url,search_variation:null,
     }]);
-  } finally { global.fetch=originalFetch; }
 });
 
 test("queue API: claim returns exactly one request or an explicit empty queue", async () => {
