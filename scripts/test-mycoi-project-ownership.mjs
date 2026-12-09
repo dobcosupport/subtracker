@@ -330,6 +330,8 @@ try {
   await db.query("SELECT set_project_assignment_source($1,1,'MYCOI',true)", [subject]);
   await control("MYCOI", true, ["MANUAL", "PROCORE", "MERGE"]);
   await control("MANUAL", false, allSources);
+  await assert.rejects(manual(subject, 1, true), /restore it explicitly/,
+    "Legacy project imports cannot silently restore an excluded Manual source");
   await control("PROCORE", false, ["PROCORE", "MYCOI", "MERGE"]);
   await control("MYCOI", false, ["MYCOI", "MERGE"]);
   await assert.rejects(control("MERGE", false, ["MERGE"]), /requires confirmation/);
@@ -346,6 +348,12 @@ try {
   assert.deepEqual((await controlled()).ownership_sources, ["MERGE"]);
   assert.equal((await db.query("SELECT count(*)::int n FROM contractor_projects WHERE contractor_id=$1 AND project_id=1 AND NOT active", [subject])).rows[0].n, 1,
     "Restoration creates a new period and preserves the ended period");
+  const datedSubject = (await db.query("INSERT INTO contractors(company_name) VALUES('Synthetic Dated Assignment') RETURNING id")).rows[0].id;
+  await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [actor]);
+  await db.exec("SET ROLE authenticated");
+  await db.query("SELECT set_manual_project_assignment($1,1,true,'2020-02-03')", [datedSubject]);
+  await db.exec("RESET ROLE");
+  assert.equal((await db.query("SELECT assigned_date::text value FROM contractor_projects WHERE contractor_id=$1 AND active", [datedSubject])).rows[0].value, "2020-02-03");
   const controlAudits = (await db.query("SELECT user_id,details FROM administration_audit_log WHERE action IN ('PROJECT_SOURCE_EXCLUDED','PROJECT_SOURCE_RESTORED') AND details->>'contractor_id'=$1", [String(subject)])).rows;
   assert.ok(controlAudits.length >= 8 && controlAudits.every(event => event.user_id === actor && event.details.source && event.details.timestamp));
   await db.exec("SET ROLE authenticated");

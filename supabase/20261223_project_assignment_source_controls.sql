@@ -112,7 +112,7 @@ GRANT EXECUTE ON FUNCTION public.get_project_assignment_source_controls(INTEGER)
 
 CREATE FUNCTION public.set_project_assignment_control(
     p_contractor INTEGER,p_project INTEGER,p_source TEXT,p_included BOOLEAN,
-    p_expected_sources TEXT[],p_confirm_last BOOLEAN DEFAULT false
+    p_expected_sources TEXT[],p_confirm_last BOOLEAN DEFAULT false,p_assigned DATE DEFAULT CURRENT_DATE
 ) RETURNS public.contractor_projects
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
 DECLARE assignment public.contractor_projects; control project_assignment_source_controls;
@@ -124,7 +124,7 @@ BEGIN
         RAISE EXCEPTION 'Project assignment permission required' USING ERRCODE='42501';
     END IF;
     IF p_source NOT IN ('MANUAL','PROCORE','MYCOI','MERGE') OR p_source IS NULL
-        OR p_included IS NULL OR p_expected_sources IS NULL OR p_confirm_last IS NULL THEN
+        OR p_included IS NULL OR p_expected_sources IS NULL OR p_confirm_last IS NULL OR p_assigned IS NULL THEN
         RAISE EXCEPTION 'Invalid assignment source request' USING ERRCODE='22023';
     END IF;
     PERFORM pg_advisory_xact_lock(hashtext('contractor_project_ownership'));
@@ -159,7 +159,7 @@ BEGIN
     END IF;
     PERFORM set_config('subtracker.assignment_actor',actor.auth_user_id::text,true);
     PERFORM set_config('subtracker.assignment_import','',true);
-    assignment := set_project_assignment_source_uncontrolled(p_contractor,p_project,p_source,p_included,CURRENT_DATE);
+    assignment := set_project_assignment_source_uncontrolled(p_contractor,p_project,p_source,p_included,p_assigned);
     INSERT INTO administration_audit_log(user_id,user_name,user_email,action,object_type,object_id,object_label,details)
     VALUES(actor.auth_user_id,actor.name,actor.email,
         CASE WHEN p_included THEN 'PROJECT_SOURCE_RESTORED' ELSE 'PROJECT_SOURCE_EXCLUDED' END,
@@ -174,8 +174,8 @@ BEGIN
     END IF;
     RETURN assignment;
 END $$;
-REVOKE ALL ON FUNCTION public.set_project_assignment_control(INTEGER,INTEGER,TEXT,BOOLEAN,TEXT[],BOOLEAN) FROM PUBLIC,anon;
-GRANT EXECUTE ON FUNCTION public.set_project_assignment_control(INTEGER,INTEGER,TEXT,BOOLEAN,TEXT[],BOOLEAN) TO authenticated;
+REVOKE ALL ON FUNCTION public.set_project_assignment_control(INTEGER,INTEGER,TEXT,BOOLEAN,TEXT[],BOOLEAN,DATE) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.set_project_assignment_control(INTEGER,INTEGER,TEXT,BOOLEAN,TEXT[],BOOLEAN,DATE) TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.set_manual_project_assignment(
     p_contractor INTEGER,p_project INTEGER,p_owned BOOLEAN,p_assigned DATE DEFAULT CURRENT_DATE
@@ -184,9 +184,13 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
 DECLARE sources TEXT[]; assignment public.contractor_projects;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtext('contractor_project_ownership'));
+    IF p_owned AND EXISTS (SELECT 1 FROM project_assignment_source_controls
+        WHERE contractor_id=p_contractor AND project_id=p_project AND source='MANUAL' AND excluded) THEN
+        RAISE EXCEPTION 'Manual source is excluded; restore it explicitly in Manage Project Assignments' USING ERRCODE='PT409';
+    END IF;
     SELECT ownership_sources INTO sources FROM contractor_projects
         WHERE contractor_id=p_contractor AND project_id=p_project AND active;
-    assignment := set_project_assignment_control(p_contractor,p_project,'MANUAL',p_owned,coalesce(sources,'{}'),false);
+    assignment := set_project_assignment_control(p_contractor,p_project,'MANUAL',p_owned,coalesce(sources,'{}'),false,p_assigned);
     IF assignment.id IS NOT NULL THEN RETURN NEXT assignment; END IF;
 END $$;
 
