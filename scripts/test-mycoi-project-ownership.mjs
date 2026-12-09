@@ -271,6 +271,87 @@ try {
   await testMycoiLifecycle({ db, actor, read, stage, apply, buildMycoiPreview, importedRun: newRun.id });
   await testImportOwnership({ db, actor, read, stage, apply, buildMycoiPreview });
   await testCompliance3Correction({ db, actor, read, stage, buildMycoiPreview });
+  await db.exec("INSERT INTO relationship_sources(source) VALUES('MERGE')");
+  await db.exec("CREATE TABLE company_merges(primary_id integer,secondary_id integer,successor_id integer)");
+  const controlsMigration = read("supabase/20261223_project_assignment_source_controls.sql");
+  const beforeControls = (await db.query("SELECT to_jsonb(cp) value FROM contractor_projects cp ORDER BY id")).rows;
+  await assert.rejects(db.exec(controlsMigration.replace(/COMMIT;\s*$/, "SELECT 1/0; COMMIT;")), /division by zero/);
+  await db.exec("ROLLBACK");
+  assert.equal((await db.query("SELECT to_regclass('project_assignment_source_controls') value")).rows[0].value, null);
+  await db.exec(controlsMigration);
+  assert.deepEqual((await db.query("SELECT to_jsonb(cp) value FROM contractor_projects cp ORDER BY id")).rows, beforeControls,
+    "Migration does not rewrite assignment history");
+  await db.exec(`ALTER TABLE contractors ADD COLUMN material_vendor_only boolean DEFAULT false, ADD COLUMN state text;
+    ALTER TABLE projects ADD COLUMN status text DEFAULT 'Active', ADD COLUMN public_works boolean DEFAULT true;
+    CREATE TABLE compliance_records(id integer PRIMARY KEY,contractor_id integer,registration_number text);`);
+  const definition = (file, name) => {
+    const text = read(file);
+    const start = text.search(new RegExp(`CREATE (?:OR REPLACE )?FUNCTION public\\.${name}\\(`));
+    assert.ok(start >= 0, name);
+    return text.slice(start, text.indexOf("$$;", start) + 3);
+  };
+  for (const name of ["nj_pwc_assignment_reason", "nj_pwc_assignment_qualifies", "nj_pwc_daily_contractor_eligible"]) {
+    await db.exec(definition("supabase/20261216_project_compliance_assessment_foundation.sql", name));
+  }
+  await db.exec(definition("supabase/20261222_nj_pwc_registration_monitoring_eligibility.sql", "nj_pwc_registration_monitoring_eligible"));
+  await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [actor]);
+  await db.exec("SET ROLE authenticated");
+  await assert.rejects(db.query("SELECT set_project_assignment_control(1,1,'MANUAL',false,ARRAY[]::text[],false)"), /changed/);
+  await db.exec("RESET ROLE");
+  const subject = (await db.query("INSERT INTO contractors(company_name) VALUES('Synthetic Source Controls') RETURNING id")).rows[0].id;
+  await db.query("UPDATE contractors SET state='NJ' WHERE id=$1", [subject]);
+  await db.query("INSERT INTO compliance_records VALUES(1,$1,'SYN-PWC')", [subject]);
+  const controlled = async () => (await db.query("SELECT * FROM contractor_projects WHERE contractor_id=$1 AND project_id=1 AND active", [subject])).rows[0];
+  const control = async (source, included, expected, confirmed = false, user = actor) => {
+    await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
+    await db.exec("SET ROLE authenticated");
+    try { return await db.query("SELECT set_project_assignment_control($1,1,$2,$3,$4::text[],$5)", [subject,source,included,expected,confirmed]); }
+    finally { await db.exec("RESET ROLE"); }
+  };
+  for (const source of ["MANUAL", "PROCORE", "MYCOI", "MERGE"]) {
+    await db.query("SELECT set_project_assignment_source($1,1,$2,true)", [subject,source]);
+  }
+  const allSources = ["MANUAL", "PROCORE", "MYCOI", "MERGE"];
+  await assert.rejects(control("PROCORE", false, allSources, false, "00000000-0000-0000-0000-000000000002"), /permission/);
+  await db.exec("ALTER TABLE administration_audit_log ADD CONSTRAINT fail_control_audit CHECK(action <> 'PROJECT_SOURCE_EXCLUDED') NOT VALID");
+  await assert.rejects(control("PROCORE", false, allSources), /fail_control_audit/);
+  assert.deepEqual((await controlled()).ownership_sources, allSources, "Audit failure rolls back the source change");
+  assert.equal((await db.query("SELECT excluded FROM project_assignment_source_controls WHERE contractor_id=$1 AND project_id=1 AND source='PROCORE'", [subject])).rows[0].excluded, false);
+  await db.exec("ALTER TABLE administration_audit_log DROP CONSTRAINT fail_control_audit");
+  await control("PROCORE", false, allSources);
+  await db.query("SELECT set_project_assignment_source($1,1,'PROCORE',true)", [subject]);
+  assert.equal((await controlled()).ownership_sources.includes("PROCORE"), false, "Import cannot reverse an exclusion");
+  await control("PROCORE", true, ["MANUAL", "MYCOI", "MERGE"]);
+  await control("MYCOI", false, allSources);
+  await db.query("SELECT set_project_assignment_source($1,1,'MYCOI',true)", [subject]);
+  assert.equal((await controlled()).ownership_sources.includes("MYCOI"), false);
+  await apply(await stage([row(2)]), true);
+  await assert.rejects(control("MYCOI", true, ["MANUAL", "PROCORE", "MERGE"]), /no current excluded evidence/);
+  await db.query("SELECT set_project_assignment_source($1,1,'MYCOI',true)", [subject]);
+  await control("MYCOI", true, ["MANUAL", "PROCORE", "MERGE"]);
+  await control("MANUAL", false, allSources);
+  await control("PROCORE", false, ["PROCORE", "MYCOI", "MERGE"]);
+  await control("MYCOI", false, ["MYCOI", "MERGE"]);
+  await assert.rejects(control("MERGE", false, ["MERGE"]), /requires confirmation/);
+  await control("MERGE", false, ["MERGE"], true);
+  assert.equal(await controlled(), undefined, "Last excluded source ends the relationship");
+  const eligibilityAfter = (await db.query("SELECT nj_pwc_daily_contractor_eligible($1) project, nj_pwc_registration_monitoring_eligible($1) registry", [subject])).rows[0];
+  assert.deepEqual(eligibilityAfter, { project: false, registry: true }, "Inactive project is excluded while NJ registry monitoring remains eligible");
+  assert.equal((await db.query("SELECT registration_number FROM compliance_records WHERE contractor_id=$1", [subject])).rows[0].registration_number, "SYN-PWC");
+  await assert.rejects(db.query("INSERT INTO company_merges VALUES($1,1,2)", [subject]), /excluded project sources/,
+    "A merge cannot discard exclusions even after the assignment ended");
+  await db.query("SELECT set_project_assignment_source($1,1,'PROCORE',true)", [subject]);
+  assert.equal(await controlled(), undefined, "Reimport cannot recreate a fully excluded relationship");
+  await control("MERGE", true, []);
+  assert.deepEqual((await controlled()).ownership_sources, ["MERGE"]);
+  assert.equal((await db.query("SELECT count(*)::int n FROM contractor_projects WHERE contractor_id=$1 AND project_id=1 AND NOT active", [subject])).rows[0].n, 1,
+    "Restoration creates a new period and preserves the ended period");
+  const controlAudits = (await db.query("SELECT user_id,details FROM administration_audit_log WHERE action IN ('PROJECT_SOURCE_EXCLUDED','PROJECT_SOURCE_RESTORED') AND details->>'contractor_id'=$1", [String(subject)])).rows;
+  assert.ok(controlAudits.length >= 8 && controlAudits.every(event => event.user_id === actor && event.details.source && event.details.timestamp));
+  await db.exec("SET ROLE authenticated");
+  await assert.rejects(db.query("UPDATE project_assignment_source_controls SET excluded=false"), /permission denied/);
+  await db.exec("RESET ROLE");
+  console.log("PASS: four-source controls, exclusion persistence, full snapshot absence, authorization, confirmation, history, audit and stale-state guards");
   console.log("PASS: isolated migration/rollback, protected backfill, effective MANUAL OR MYCOI, BOTH, manual retain/remove, global absence removals, no-insurance snapshot, audit identity/activity, historical insurance retained, direct writes denied");
   console.log("PASS: unaccepted/partial/unresolved/ignored snapshots cannot synchronize; stale acceptance rejected; audit failure atomically rolls back source ownership, insurance import and history");
   console.log("PASS: explicit Add only; shared-name duplicate normalization; duplicate aliases blocked; Add permissions; transactional creation/mapping/policy/snapshot/history and audit rollback; immutable MYCOI/MANUAL/unknown creation provenance; MYCOI/PROCORE source-only removal");
