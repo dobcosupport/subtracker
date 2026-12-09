@@ -326,9 +326,12 @@ try {
   await db.query("SELECT set_project_assignment_source($1,1,'MYCOI',true)", [subject]);
   assert.equal((await controlled()).ownership_sources.includes("MYCOI"), false);
   await apply(await stage([row(2)]), true);
-  await assert.rejects(control("MYCOI", true, ["MANUAL", "PROCORE", "MERGE"]), /no current excluded evidence/);
-  await db.query("SELECT set_project_assignment_source($1,1,'MYCOI',true)", [subject]);
   await control("MYCOI", true, ["MANUAL", "PROCORE", "MERGE"]);
+  assert.equal((await controlled()).ownership_sources.includes("MYCOI"), false, "Clearing an exclusion never invents missing source evidence");
+  assert.deepEqual((await db.query("SELECT present,excluded FROM project_assignment_source_controls WHERE contractor_id=$1 AND project_id=1 AND source='MYCOI'", [subject])).rows[0],
+    { present: false, excluded: false });
+  await db.query("SELECT set_project_assignment_source($1,1,'MYCOI',true)", [subject]);
+  assert.equal((await controlled()).ownership_sources.includes("MYCOI"), true, "New evidence can add a source after its exclusion is explicitly cleared");
   await control("MANUAL", false, allSources);
   await assert.rejects(manual(subject, 1, true), /restore it explicitly/,
     "Legacy project imports cannot silently restore an excluded Manual source");
@@ -337,6 +340,10 @@ try {
   await assert.rejects(control("MERGE", false, ["MERGE"]), /requires confirmation/);
   await control("MERGE", false, ["MERGE"], true);
   assert.equal(await controlled(), undefined, "Last excluded source ends the relationship");
+  await db.query("SELECT set_project_assignment_source($1,1,'MYCOI',false)", [subject]);
+  await control("MYCOI", true, []);
+  assert.equal(await controlled(), undefined, "Clearing an absent source exclusion does not recreate an inactive relationship");
+  assert.equal((await db.query("SELECT count(*)::int n FROM administration_audit_log WHERE action='PROJECT_SOURCE_EXCLUSION_CLEARED' AND details->>'contractor_id'=$1", [String(subject)])).rows[0].n, 2);
   const eligibilityAfter = (await db.query("SELECT nj_pwc_daily_contractor_eligible($1) project, nj_pwc_registration_monitoring_eligible($1) registry", [subject])).rows[0];
   assert.deepEqual(eligibilityAfter, { project: false, registry: true }, "Inactive project is excluded while NJ registry monitoring remains eligible");
   assert.equal((await db.query("SELECT registration_number FROM compliance_records WHERE contractor_id=$1", [subject])).rows[0].registration_number, "SYN-PWC");

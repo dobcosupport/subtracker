@@ -140,12 +140,13 @@ BEGIN
         WHERE contractor_id=p_contractor AND project_id=p_project AND source=p_source FOR UPDATE;
     IF p_included THEN
         IF p_source=ANY(current_sources) THEN RETURN assignment; END IF;
-        IF p_source<>'MANUAL' AND (control.source IS NULL OR NOT control.present OR NOT control.excluded) THEN
-            RAISE EXCEPTION 'This source has no current excluded evidence to restore' USING ERRCODE='PT409';
+        IF p_source<>'MANUAL' AND (control.source IS NULL OR NOT control.excluded) THEN
+            RAISE EXCEPTION 'This source has no exclusion to restore' USING ERRCODE='PT409';
         END IF;
         INSERT INTO project_assignment_source_controls(contractor_id,project_id,source,present,excluded)
-            VALUES(p_contractor,p_project,p_source,true,false)
-        ON CONFLICT(contractor_id,project_id,source) DO UPDATE SET excluded=false,present=true;
+            VALUES(p_contractor,p_project,p_source,CASE WHEN p_source='MANUAL' THEN true ELSE control.present END,false)
+        ON CONFLICT(contractor_id,project_id,source) DO UPDATE SET excluded=false,
+            present=CASE WHEN p_source='MANUAL' THEN true ELSE project_assignment_source_controls.present END;
     ELSE
         IF NOT p_source=ANY(current_sources) THEN
             RAISE EXCEPTION 'Source is not currently active; reload before continuing' USING ERRCODE='PT409';
@@ -159,16 +160,21 @@ BEGIN
     END IF;
     PERFORM set_config('subtracker.assignment_actor',actor.auth_user_id::text,true);
     PERFORM set_config('subtracker.assignment_import','',true);
-    assignment := set_project_assignment_source_uncontrolled(p_contractor,p_project,p_source,p_included,p_assigned);
+    IF NOT p_included OR p_source='MANUAL' OR control.present THEN
+        assignment := set_project_assignment_source_uncontrolled(p_contractor,p_project,p_source,p_included,p_assigned);
+    END IF;
     INSERT INTO administration_audit_log(user_id,user_name,user_email,action,object_type,object_id,object_label,details)
     VALUES(actor.auth_user_id,actor.name,actor.email,
-        CASE WHEN p_included THEN 'PROJECT_SOURCE_RESTORED' ELSE 'PROJECT_SOURCE_EXCLUDED' END,
+        CASE WHEN p_included AND p_source<>'MANUAL' AND NOT control.present THEN 'PROJECT_SOURCE_EXCLUSION_CLEARED'
+             WHEN p_included THEN 'PROJECT_SOURCE_RESTORED' ELSE 'PROJECT_SOURCE_EXCLUDED' END,
         'contractor_project',coalesce(assignment.id::text,''),p_source || ' project source',
         jsonb_build_object('contractor_id',p_contractor,'project_id',p_project,'source',p_source,
-            'timestamp',clock_timestamp(),'excluded',NOT p_included));
+            'timestamp',clock_timestamp(),'excluded',NOT p_included,'source_present',coalesce(control.present,p_source='MANUAL')));
     INSERT INTO activity_log(contractor_id,project_id,activity_type,notes,created_by)
-    VALUES(p_contractor,p_project,CASE WHEN p_included THEN 'Project Source Restored' ELSE 'Project Source Excluded' END,
-        p_source || CASE WHEN p_included THEN ' source restored' ELSE ' source excluded' END,actor.email);
+    VALUES(p_contractor,p_project,CASE WHEN p_included AND p_source<>'MANUAL' AND NOT control.present THEN 'Project Source Exclusion Cleared'
+        WHEN p_included THEN 'Project Source Restored' ELSE 'Project Source Excluded' END,
+        p_source || CASE WHEN p_included AND p_source<>'MANUAL' AND NOT control.present THEN ' exclusion cleared; no current evidence'
+        WHEN p_included THEN ' source restored' ELSE ' source excluded' END,actor.email);
     IF to_regprocedure('public.nj_pwc_reconcile_monitoring_eligibility(integer,integer)') IS NOT NULL THEN
         EXECUTE 'SELECT public.nj_pwc_reconcile_monitoring_eligibility($1,NULL)' USING p_contractor;
     END IF;
