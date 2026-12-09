@@ -242,5 +242,33 @@ try {
   assert.equal(saved.business_phone, "OFFICE"); assert.equal(saved.mobile_phone, "MOBILE");
   saved = (await db.query("SELECT to_jsonb(save_contractor_contact(1,$1,$2)) value", [saved.id, JSON.stringify(oldValues)])).rows[0].value;
   assert.equal(saved.business_phone, "OFFICE"); assert.equal(saved.mobile_phone, "MOBILE");
+  await db.exec(`
+    INSERT INTO relationship_sources VALUES('MERGE');
+    CREATE TABLE company_merges(primary_id integer,secondary_id integer,successor_id integer);
+    CREATE TABLE project_source_snapshots(source text,import_run_id text,import_history_id integer,accepted_by uuid,pairs jsonb);
+    CREATE FUNCTION set_manual_project_assignment(integer,integer,boolean,date DEFAULT CURRENT_DATE)
+      RETURNS SETOF contractor_projects LANGUAGE sql AS $$SELECT * FROM contractor_projects WHERE false$$;
+  `);
+  await db.exec(read("supabase/20261223_project_assignment_source_controls.sql"));
+  const excludedCompany = (await db.query("INSERT INTO contractors(company_name) VALUES('Synthetic Excluded Import') RETURNING id")).rows[0].id;
+  await db.query("SELECT set_project_assignment_source($1,1,'PROCORE',true)", [excludedCompany]);
+  await db.query("SELECT set_project_assignment_control($1,1,'PROCORE',false,ARRAY['PROCORE'],true)", [excludedCompany]);
+  const excludedRows = [row(2, "Synthetic Excluded Import")];
+  const excludedDecisions = { vendors: { "synthetic excluded import": { action: "MATCH", contractorId: excludedCompany } } };
+  let excludedRun = (await db.query("INSERT INTO procore_import_runs(file_name,created_by,source_rows) VALUES('excluded.xlsx',$1,$2) RETURNING *",
+    [actor, JSON.stringify(excludedRows)])).rows[0];
+  excludedRun = (await db.query("SELECT to_jsonb(procore_save_review($1,$2,$3,$4)) value",
+    [excludedRun.id, excludedRun.revision, JSON.stringify(excludedDecisions), actor])).rows[0].value;
+  const excludedReference = await reference();
+  const excludedPlan = buildProcorePreview(excludedRows, excludedDecisions, excludedReference);
+  await db.query("SELECT procore_apply_import($1,$2,$3,$4,$5)",
+    [excludedRun.id, excludedRun.revision, excludedReference.token, JSON.stringify(excludedPlan.ready), actor]);
+  assert.equal((await db.query("SELECT count(*)::int n FROM contractor_projects WHERE contractor_id=$1 AND project_id=1 AND active", [excludedCompany])).rows[0].n, 0,
+    "A real Procore import cannot recreate an excluded inactive relationship");
+  assert.equal((await db.query("SELECT count(*)::int n FROM procore_import_lineage WHERE import_run_id=$1", [excludedRun.id])).rows[0].n, 1,
+    "The imported source row remains in lineage when ownership is excluded");
+  assert.deepEqual((await db.query("SELECT present,excluded FROM project_assignment_source_controls WHERE contractor_id=$1 AND project_id=1 AND source='PROCORE'", [excludedCompany])).rows[0],
+    { present: true, excluded: true });
+  console.log("PASS: real synthetic Procore import retains lineage without restoring excluded inactive ownership");
   console.log("PASS: Procore parser flattened/grouped headers, 6000-row unique summaries, company dedup/matching/Add/unmatched, exact project numbers, blank/invalid contacts do not block assignments; additive migration rollback/no backfill; separate phones; contact email/name dedup; existing company/contacts/preferences retained; MANUAL+MYCOI+PROCORE preservation; row lineage; stale/reference/permission rejection; audit/activity/lineage rollback; repeat import no duplicates; unmatched/staged Finalize without data changes; frozen history; service-only ACL; legacy contact RPC compatibility.");
 } finally { await db.close(); }
