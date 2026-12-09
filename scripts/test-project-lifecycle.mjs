@@ -446,6 +446,39 @@ try {
   assert.equal((await call(4)).status, 200);
   console.log("PASS: actual API handler authentication/admin restriction, identifier/payload/actor validation, 404, controlled single 409 and authoritative read state.");
 
+  await db.exec(`
+    CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS
+      $$SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+    CREATE FUNCTION public.user_has_module_permission(text,text) RETURNS boolean LANGUAGE sql AS
+      $$SELECT auth.uid()='${admin}'::uuid$$;
+    INSERT INTO relationship_sources VALUES('MERGE');
+    CREATE TABLE company_merges(primary_id integer,secondary_id integer,successor_id integer);
+    CREATE TABLE project_source_snapshots(source text,import_run_id text,import_history_id integer,accepted_by uuid,pairs jsonb);
+    CREATE FUNCTION set_manual_project_assignment(integer,integer,boolean,date DEFAULT CURRENT_DATE)
+      RETURNS SETOF contractor_projects LANGUAGE sql AS $$SELECT * FROM contractor_projects WHERE false$$;
+    SELECT set_config('request.jwt.claim.sub','${admin}',false);
+  `);
+  await db.exec(read("supabase/20261223_project_assignment_source_controls.sql"));
+  const complianceBeforeSourceControl = await rows("SELECT * FROM compliance_records ORDER BY id");
+  await db.exec("INSERT INTO projects(id,project_number,project_name,status,public_works) VALUES(15,'SOURCE-CONTROL','Synthetic source control','Active',true)");
+  await db.query("SELECT set_project_assignment_source(1,15,'PROCORE',true)");
+  const firstPeriod = await one("SELECT id FROM contractor_projects WHERE contractor_id=1 AND project_id=15 AND active");
+  await db.query("SELECT set_project_assignment_control(1,15,'PROCORE',false,ARRAY['PROCORE'],true)");
+  const ended = await one("SELECT active,ended_at,ended_by,original_sources FROM contractor_projects WHERE id=$1", [firstPeriod.id]);
+  assert.equal(ended.active, false);
+  assert.ok(ended.ended_at);
+  assert.equal(ended.ended_by, admin);
+  assert.deepEqual(ended.original_sources, ["PROCORE"]);
+  await db.query("SELECT set_project_assignment_control(1,15,'PROCORE',true,ARRAY[]::text[],false)");
+  assert.notEqual((await one("SELECT id FROM contractor_projects WHERE contractor_id=1 AND project_id=15 AND active")).id, firstPeriod.id,
+    "Restoring an excluded source creates a new assignment period");
+  await db.query("SELECT set_project_assignment_control(1,15,'PROCORE',false,ARRAY['PROCORE'],true)");
+  await action(15, "complete");
+  await assert.rejects(db.query("SELECT set_project_assignment_control(1,15,'PROCORE',true,ARRAY[]::text[],false)"), error => error.code === "PT409");
+  assert.deepEqual(await rows("SELECT * FROM compliance_records ORDER BY id"), complianceBeforeSourceControl,
+    "Source changes and terminal project guards preserve company-level compliance");
+  console.log("PASS: source controls preserve lifecycle periods and actors, respect completed-project guards, and leave company compliance untouched.");
+
   const mergeDb = new PGlite();
   try {
     await mergeDb.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
