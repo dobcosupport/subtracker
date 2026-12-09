@@ -56,9 +56,10 @@ they are not aliases for completion/cancellation or used to label terminal state
 
 New projects and normal status edits offer Active, Pending and On Hold.
 Pending and On Hold preserve assignment periods but do not qualify a contractor
-for NJ PWC monitoring. The existing authoritative eligibility predicate requires
-an active contractor, active assignment and Active Public Works project; Material
-Only and other existing exclusions remain unchanged.
+for project-based NJ PWC applicability. The assignment predicate requires an
+active contractor, active assignment and Active Public Works project; Material
+Only and other existing exclusions remain unchanged. Registry monitoring also
+has a separate New Jersey contractor eligibility path.
 
 Completed and Cancelled are terminal operational states. Project details may be
 corrected, but status cannot be edited or reactivated. Reopening would require a
@@ -89,6 +90,46 @@ separately approved workflow; old assignment periods must not be reactivated.
 
 The confirmation has Cancel and the named action, without an acknowledgment
 checkbox. A stale/failed review can be reloaded explicitly.
+
+## Contractor assignment sources
+
+The source-control implementation is a local candidate. The migration
+[20261223_project_assignment_source_controls.sql](../supabase/20261223_project_assignment_source_controls.sql)
+has not been applied to production. Review the current schema and deploy only
+after explicit approval; the contractor window remains readable but its source
+controls cannot load until the migration is installed. The normal localhost
+application uses production Supabase, so use intercepted browser fixtures and
+disposable SQL for validation, not live contractor edits.
+
+The existing Manage Project Assignments window controls Manual, Procore, myCOI
+and Merge independently. Project Add permission is required to restore a source;
+Project Edit is required to exclude one. Removing the last effective source
+requires confirmation and ends the current assignment period. Exclusions are
+stored by contractor, project and source, independently of historical periods.
+Source changes, actor and timestamp are written to the existing audit and
+activity logs in the same transaction. Import lineage, snapshots, assignment
+history and company compliance records are retained.
+
+Imports continue to record source evidence without reversing an exclusion.
+A complete myCOI snapshot also updates excluded sources when evidence disappears.
+An employee may explicitly clear an exclusion with no current evidence, but no
+assignment is created until a future import reports that source. Legacy Manual
+imports fail rather than silently clearing a Manual exclusion. Company Merge
+stops for review when either predecessor has any excluded project source; it
+does not silently drop exclusions when creating the successor.
+
+Project compliance continues to use effective active assignments. NJ PWC
+registration monitoring retains its separate eligibility rule, including the
+New Jersey contractor path; ending a project relationship does not delete a
+company registration or necessarily disable registry monitoring.
+
+Synthetic checks: `node scripts/test-mycoi-project-ownership.mjs`,
+`node scripts/test-procore-import.mjs`,
+`node --test scripts/test-project-compliance-assessment.mjs`, and
+`node scripts/test-contractor-project-layout.mjs`. The localhost browser suite
+`scripts/test-contractor-workspaces-ui.mjs` intercepts application APIs and all
+Supabase requests; set `TEST_APP_URL=http://localhost:3000` and
+`PLAYWRIGHT_MODULE` to the installed Playwright module.
 
 ## Applied migration and reviewed development correction
 

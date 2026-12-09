@@ -16,13 +16,16 @@ const projects = Array.from({ length: 125 }, (_, index) => ({
   id: index + 1, project_number: `26-${String(index + 1).padStart(3, "0")}`, project_name: `Fixture Project ${index + 1}`, status: "Active",
 }));
 projects.push({ id: 126, project_number: "25-999", project_name: "Historical Terminal Project", status: "Completed" });
-const combinations = [["MANUAL"], ["PROCORE"], ["MYCOI"], ["MANUAL", "PROCORE"], ["MANUAL", "MYCOI"], ["PROCORE", "MYCOI"], ["MANUAL", "PROCORE", "MYCOI"], [], ["MANUAL"]];
+const combinations = [["MANUAL"], ["PROCORE"], ["MYCOI"], ["MANUAL", "PROCORE"], ["MANUAL", "MYCOI"], ["PROCORE", "MYCOI"], ["MANUAL", "PROCORE", "MYCOI", "MERGE"], [], ["MANUAL"]];
 const assignments = combinations.flatMap((sources, index) => sources.length ? [{
   id: index + 1, contractor_id: 8, project_id: index + 1, active: true,
   manual_owned: sources.includes("MANUAL"), mycoi_owned: sources.includes("MYCOI"), ownership_sources: [...sources],
   assigned_date: "2026-01-01", projects: projects[index],
 }] : []);
 assignments.push({ id: 126, contractor_id: 8, project_id: 126, active: false, manual_owned: false, mycoi_owned: false, ownership_sources: [], assigned_date: "2025-01-01", projects: projects[125] });
+const controls = combinations.flatMap((sources, index) => sources.map(source => ({ project_id: index + 1, source, present: true, excluded: false })));
+controls.push({ project_id: 8, source: "PROCORE", present: true, excluded: true },
+  { project_id: 8, source: "MYCOI", present: false, excluded: true });
 const provenance = { last_imported_at: "2026-10-27T20:23:50Z", import_reference: "Isolated import", import_history_id: null };
 const tables = {
   contractors: [contractor], projects, contractor_projects: assignments,
@@ -37,6 +40,8 @@ const browserErrors = [];
 const screenshotDirectory = process.env.TEST_SCREENSHOT_DIR;
 if (screenshotDirectory) fs.mkdirSync(screenshotDirectory, { recursive: true });
 let failProject = null;
+let cancelNextConfirmation = false;
+const confirmations = [];
 const browser = await chromium.launch({ headless: true });
 try {
   const context = await browser.newContext({ viewport: { width: 1536, height: 1024 } });
@@ -48,7 +53,9 @@ try {
     const request = route.request(), url = new URL(request.url());
     if (url.origin === new URL(appUrl).origin) {
       if (url.pathname === "/api/admin/bootstrap") return route.fulfill({ json: {} });
+      if (url.pathname.startsWith("/__nextjs")) return route.abort();
       assert.ok(["GET", "HEAD"].includes(request.method()), `Unexpected app write: ${url.pathname}`);
+      if (url.pathname === "/api/followups/email-origins") return route.fulfill({ json: { origins: { 1: null } } });
       if (url.pathname.endsWith("/merge-history")) return route.fulfill({ json: { contractor_id: 8, companies: [], receipts: [], categories: [] } });
       if (url.pathname.startsWith("/api/")) return route.fulfill({ json: {
         profile: { auth_user_id: user.id, name: "Fixture", email: user.email, role: "Administrator", status: "Active", system_administrator: true },
@@ -59,21 +66,33 @@ try {
     }
     assert.equal(url.origin, origin, "Unexpected external traffic blocked");
     if (url.pathname.startsWith("/auth/")) return route.fulfill({ json: user });
-    if (url.pathname.endsWith("/rpc/set_manual_project_assignment")) {
+    if (url.pathname.endsWith("/rpc/get_project_assignment_source_controls")) return route.fulfill({ json: controls });
+    if (url.pathname.endsWith("/rpc/set_project_assignment_control")) {
       const input = request.postDataJSON();
       assert.equal(input.p_contractor, 8);
       writes.push(input);
       await new Promise(resolve => setTimeout(resolve, 200));
-      if (input.p_project === failProject) return route.fulfill({ status: 403, json: { message: "Fixture Manual save denied" } });
+      if (input.p_project === failProject) return route.fulfill({ status: 403, json: { message: "Fixture source save denied" } });
       let assignment = assignments.find(item => item.project_id === input.p_project && item.active);
+      let control = controls.find(item => item.project_id === input.p_project && item.source === input.p_source);
+      if (input.p_included && control?.excluded && !control.present) {
+        assert.deepEqual([...input.p_expected_sources].sort(), [...(assignment?.ownership_sources ?? [])].sort());
+        control.excluded = false;
+        return route.fulfill({ json: assignment ?? null });
+      }
       if (!assignment) {
-        assignment = { id: 200 + input.p_project, contractor_id: 8, project_id: input.p_project, active: true, ownership_sources: [], manual_owned: false, mycoi_owned: false, assigned_date: input.p_assigned, projects: projects.find(project => project.id === input.p_project) };
+        assignment = { id: 200 + input.p_project, contractor_id: 8, project_id: input.p_project, active: true, ownership_sources: [], manual_owned: false, mycoi_owned: false, assigned_date: "2026-01-01", projects: projects.find(project => project.id === input.p_project) };
         assignments.push(assignment);
       }
-      assignment.ownership_sources = [...assignment.ownership_sources.filter(source => source !== "MANUAL"), ...(input.p_owned ? ["MANUAL"] : [])];
-      assignment.manual_owned = input.p_owned;
+      assert.deepEqual([...input.p_expected_sources].sort(), [...assignment.ownership_sources].sort());
+      assignment.ownership_sources = [...assignment.ownership_sources.filter(source => source !== input.p_source), ...(input.p_included ? [input.p_source] : [])];
+      assignment.manual_owned = assignment.ownership_sources.includes("MANUAL");
+      assignment.mycoi_owned = assignment.ownership_sources.includes("MYCOI");
       assignment.active = assignment.ownership_sources.length > 0;
-      return route.fulfill({ json: [assignment] });
+      if (!control) { control = { project_id: input.p_project, source: input.p_source, present: true, excluded: false }; controls.push(control); }
+      control.present = true;
+      control.excluded = !input.p_included;
+      return route.fulfill({ json: assignment });
     }
     assert.ok(["GET", "HEAD"].includes(request.method()), `Unexpected database write: ${url.pathname}`);
     const table = url.pathname.split("/").at(-1);
@@ -89,9 +108,17 @@ try {
   });
   const page = await context.newPage();
   page.on("pageerror", error => browserErrors.push(error.message));
-  page.on("dialog", dialog => dialog.accept());
+  page.on("dialog", async dialog => {
+    confirmations.push(dialog.message());
+    if (cancelNextConfirmation) { cancelNextConfirmation = false; await dialog.dismiss(); }
+    else await dialog.accept();
+  });
   await page.goto(`${appUrl}/contractors/8`);
-  await page.getByRole("tab", { name: "Overview", exact: true }).waitFor();
+  try { await page.getByRole("tab", { name: "Overview", exact: true }).waitFor(); }
+  catch (error) {
+    console.error("Fixture page:", page.url(), (await page.locator("body").innerText()).slice(0, 1000), browserErrors);
+    throw error;
+  }
   await page.locator('#view-insurance [aria-label="Imported myCOI summary"]').waitFor({ state: "attached" });
   await page.waitForLoadState("networkidle");
   const baselineReads = reads.length;
@@ -144,16 +171,51 @@ try {
   await assignedSearch.fill("");
   await page.getByRole("button", { name: "Manage Project Assignments", exact: true }).click();
   const modal = page.getByRole("dialog", { name: "Manage Project Assignments", exact: true });
-  assert.ok(await modal.getByText("Each checkbox change is saved immediately. Procore and myCOI relationships are preserved.").isVisible());
+  assert.ok(await modal.getByText("Changes are saved immediately. Excluded sources remain excluded during imports; source history is retained.").isVisible());
+  await modal.getByRole("checkbox", { name: "MANUAL 26-001", exact: true }).waitFor({ state: "visible" });
+  await page.waitForFunction(() => !document.querySelector('input[aria-label="MANUAL 26-001"]').disabled);
   assert.equal(await modal.getByRole("button", { name: /Save Changes|Cancel/ }).count(), 0);
   assert.equal(await modal.locator("tbody tr").count(), 50);
   for (let index = 0; index < combinations.length; index++) {
     const checkbox = modal.getByRole("checkbox", { name: `MANUAL 26-${String(index + 1).padStart(3, "0")}`, exact: true });
     assert.equal(await checkbox.isChecked(), combinations[index].includes("MANUAL"));
-    const sources = await checkbox.locator("xpath=ancestor::tr").locator("td").nth(2).innerText();
-    for (const source of ["PROCORE", "MYCOI"]) assert.equal(sources.includes(source === "PROCORE" ? "Procore" : "myCOI"), combinations[index].includes(source));
+    for (const source of ["PROCORE", "MYCOI", "MERGE"]) {
+      assert.equal(await modal.getByRole("checkbox", { name: `${source} 26-${String(index + 1).padStart(3, "0")}`, exact: true }).isChecked(), combinations[index].includes(source));
+    }
   }
+  assert.equal(await modal.getByRole("checkbox", { name: "PROCORE 26-008" }).isDisabled(), false);
+  assert.equal(await modal.getByRole("checkbox", { name: "MYCOI 26-008" }).isDisabled(), false);
   if (screenshotDirectory) await modal.screenshot({ path: path.join(screenshotDirectory, "contractor-project-modal-isolated-sources.png") });
+  const noEvidence = modal.getByRole("checkbox", { name: "MYCOI 26-008" });
+  await noEvidence.click();
+  await page.waitForFunction(() => {
+    const input = document.querySelector('input[aria-label="MYCOI 26-008"]');
+    return input.disabled && input.closest("label").innerText === "Not present";
+  });
+  assert.ok(confirmations.at(-1).includes("No assignment will be created now"));
+  assert.equal(assignments.some(item => item.project_id === 8 && item.active), false);
+  assert.equal(controls.find(item => item.project_id === 8 && item.source === "MYCOI").excluded, false);
+  const procore = modal.getByRole("checkbox", { name: "PROCORE 26-008" });
+  await procore.click();
+  await page.waitForFunction(() => !document.querySelector('input[aria-label="PROCORE 26-008"]').disabled);
+  assert.equal(await procore.isChecked(), true);
+  cancelNextConfirmation = true;
+  const beforeCancel = writes.length;
+  await procore.click();
+  assert.equal(writes.length, beforeCancel, "Canceling last-source confirmation makes no write");
+  assert.equal(await procore.isChecked(), true);
+  await procore.click();
+  await page.waitForFunction(() => !document.querySelector('input[aria-label="PROCORE 26-008"]').disabled);
+  assert.equal(await procore.isChecked(), false);
+  assert.equal(writes.at(-1).p_confirm_last, true);
+  assert.ok(confirmations.at(-1).includes("last ownership source"));
+  const merge = modal.getByRole("checkbox", { name: "MERGE 26-007" });
+  await merge.click();
+  await page.waitForFunction(() => !document.querySelector('input[aria-label="MERGE 26-007"]').disabled);
+  assert.equal(await merge.isChecked(), false);
+  await merge.click();
+  await page.waitForFunction(() => !document.querySelector('input[aria-label="MERGE 26-007"]').disabled);
+  assert.equal(await merge.isChecked(), true, "MERGE can be excluded and restored independently");
   const search = modal.getByRole("searchbox", { name: "Search projects" });
   await search.fill("26-125");
   assert.equal(await modal.locator("tbody tr").count(), 1, "Search spans all pages");
@@ -175,7 +237,7 @@ try {
   await checkbox(8).waitFor({ state: "visible" });
   await page.waitForFunction(() => !document.querySelector('input[aria-label="MANUAL 26-008"]').disabled);
   assert.equal(await checkbox(8).isChecked(), true);
-  assert.deepEqual(assignments.find(row => row.project_id === 8).ownership_sources, ["MANUAL"]);
+  assert.deepEqual(assignments.find(row => row.project_id === 8 && row.active).ownership_sources, ["MANUAL"]);
   for (const id of [1, 4, 5, 7]) {
     const before = [...assignments.find(row => row.project_id === id).ownership_sources];
     await checkbox(id).click();
@@ -194,14 +256,16 @@ try {
   assert.deepEqual(assignments.find(row => row.project_id === 3).ownership_sources, ["MYCOI", "MANUAL"]);
   failProject = 9;
   await checkbox(9).click();
-  await modal.getByText("Fixture Manual save denied", { exact: true }).waitFor();
+  await modal.getByText("Fixture source save denied", { exact: true }).waitFor();
   assert.equal(await checkbox(9).isChecked(), true, "Failed write restores the previous checkbox state");
-  assert.equal(await checkbox(9).isDisabled(), false);
+  assert.equal(await checkbox(9).isDisabled(), true);
   failProject = null;
+  await modal.getByRole("button", { name: "Reload sources" }).click();
+  await page.waitForFunction(() => !document.querySelector('input[aria-label="MANUAL 26-009"]').disabled);
   await modal.getByRole("button", { name: /^Assigned Manually/ }).click();
-  assert.equal(await modal.getByRole("checkbox").count(), 4);
+  assert.equal(await modal.getByRole("checkbox").count(), 16);
   await modal.getByRole("button", { name: /^Not Manually Assigned/ }).click();
-  assert.equal(await modal.getByRole("checkbox").count(), 50);
+  assert.equal(await modal.getByRole("checkbox").count(), 200);
   assert.equal(await checkbox(1).isChecked(), false);
   await modal.getByRole("button", { name: /^All \(/ }).click();
   await search.fill("26-008");
@@ -218,13 +282,16 @@ try {
   await page.getByRole("button", { name: "Manage Project Assignments", exact: true }).click();
   assert.equal(await search.inputValue(), "26-008");
   assert.equal(await checkbox(8).isChecked(), true);
-  await modal.getByRole("button", { name: "Close", exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await modal.evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+  await modal.getByRole("checkbox", { name: "MERGE 26-008" }).scrollIntoViewIfNeeded();
+  if (screenshotDirectory) await modal.screenshot({ path: path.join(screenshotDirectory, "contractor-project-modal-isolated-mobile.png") });
+  await modal.getByRole("button", { name: "Close", exact: true }).click();
   await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector("main").parentElement).marginLeft) === 0);
   assert.equal(await page.getByRole("tabpanel").count(), 1);
   assert.ok(await page.getByRole("tabpanel").evaluate(el => el.getBoundingClientRect().right <= innerWidth));
   assert.deepEqual(browserErrors, []);
-  console.log("PASS: five exclusive persistent workspaces, Overview Compliance/KPI targeting, back/forward, no navigation refetches/writes, retained myCOI/modal state, read-only assigned search; all seven source combinations; immediate Manual add/remove, imported-source preservation, row-local saving/errors, concurrent saves, filters and full-collection 50-row pagination. All data/mutations isolated and mocked.");
+  console.log("PASS: localhost contractor workspaces, four source controls, inactive exclusions, immediate assignment changes, failed-save recovery, concurrent saves, filters and pagination. All data/mutations isolated and mocked.");
 } finally {
   await browser.close();
 }

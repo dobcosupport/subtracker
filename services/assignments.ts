@@ -1,6 +1,28 @@
 import { supabase } from "@/lib/supabase";
 import type { Assignment, ContractorProject } from "@/types/database";
 
+export type AssignmentSource = "MANUAL" | "PROCORE" | "MYCOI" | "MERGE";
+export type AssignmentSourceControl = { project_id: number; source: AssignmentSource; present: boolean; excluded: boolean };
+
+export async function getAssignmentSourceControls(contractorId: number): Promise<{
+  data: AssignmentSourceControl[] | null;
+  error: { message: string } | null;
+}> {
+  const { data, error } = await supabase.rpc("get_project_assignment_source_controls", { p_contractor: contractorId });
+  return { data: (data as AssignmentSourceControl[] | null) ?? null, error: error ? { message: error.message } : null };
+}
+
+export async function setAssignmentSourceControl(
+  contractorId: number, projectId: number, source: AssignmentSource, included: boolean,
+  expectedSources: string[], confirmLast: boolean,
+): Promise<{ error: { message: string } | null }> {
+  const { error } = await supabase.rpc("set_project_assignment_control", {
+    p_contractor: contractorId, p_project: projectId, p_source: source, p_included: included,
+    p_expected_sources: expectedSources, p_confirm_last: confirmLast,
+  });
+  return { error: error ? { message: error.message } : null };
+}
+
 const assignmentSelect =
   "id, contractor_id, project_id, assigned_date, removed_date, ended_at, ended_by, end_reason, active, ownership_sources, manual_owned, mycoi_owned, created_at, contractors(company_name), projects(project_number, project_name, status, completed_at, completed_by, cancelled_at, cancelled_by)";
 const currentAssignmentSelect = assignmentSelect.replace("projects(", "projects!inner(");

@@ -221,8 +221,9 @@ import CompanyMergeHistory from "@/components/CompanyMergeHistory";
 import TieredSubRelationshipsPanel from "@/components/contractors/TieredSubRelationshipsPanel";
 import DeactivateContractorDialog from "@/components/contractors/DeactivateContractorDialog";
 import ContractorContactsSection from "@/components/contractors/ContractorContactsSection";
+import { useSessionProfile } from "@/components/SessionContext";
 import { getActivityForContractor, logContractorStatusChange } from "@/services/activity";
-import { createAssignment, deactivateAssignment, getAssignmentHistoryForContractor, getAssignmentsForContractor } from "@/services/assignments";
+import { getAssignmentHistoryForContractor, getAssignmentsForContractor, getAssignmentSourceControls, setAssignmentSourceControl, type AssignmentSource } from "@/services/assignments";
 import { archiveComplianceRecord, createComplianceRecord, getComplianceHistoryForContractor, getComplianceTypes, getSyncedComplianceRecordsForContractor, updateComplianceRecord, type SyncedComplianceRecord } from "@/services/compliance";
 import { getContractorById, updateContractor } from "@/services/contractors";
 import { getContractorContacts } from "@/services/contractorContacts";
@@ -277,6 +278,8 @@ function CollapsibleSection({ title, isOpen, onToggle, children, id }: { title: 
 
 export default function ContractorDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const profile = useSessionProfile();
+  const projectPermission = profile.permissions.find((permission) => permission.module === "projects");
   const contractorId = Number(id);
   const [contractor, setContractor] = useState<Contractor | null>(null);
   const [legacyEmailReviewStatus, setLegacyEmailReviewStatus] = useState<"not-needed" | "checking" | "review-required" | "represented" | "check-failed">("not-needed");
@@ -470,7 +473,7 @@ export default function ContractorDetailPage() {
   // Sort project lists by project number in ascending numeric order (natural sort, so 24-101 follows 24-015).
   const sortByProjectNumber = <T extends { project_number?: string | null }>(list: T[]): T[] =>
     [...list].sort((left, right) => (left.project_number ?? "").localeCompare(right.project_number ?? "", undefined, { numeric: true, sensitivity: "base" }));
-  const activeProjects = useMemo(() => sortByProjectNumber(projects.filter((project) => project.status === "Active")), [projects]);
+  const activeProjects = useMemo(() => sortByProjectNumber(projects.filter((project) => ["Active", "Pending", "On Hold"].includes(project.status))), [projects]);
   const sortedAssignmentHistory = useMemo(() =>
     [...assignmentHistory].sort((left, right) => (left.projects?.project_number ?? "").localeCompare(right.projects?.project_number ?? "", undefined, { numeric: true, sensitivity: "base" }))
   , [assignmentHistory]);
@@ -698,22 +701,26 @@ export default function ContractorDetailPage() {
   };
   const activate = async () => { setSaving(true); const { error: updateError } = await updateContractor(contractorId, { active: true }); if (updateError) { setError(updateError.message); setSaving(false); return; } await logContractorStatusChange(contractorId, contractor?.company_name ?? "Contractor", "Inactive", "Active"); await loadDetails(); setConfirmingDeactivate(false); setSaving(false); setSuccess("Contractor activated successfully. All history and records preserved."); };
   const openComplianceCreate = () => { setEditingRecord(null); setComplianceForm({ compliance_type_id: "", registration_number: "", effective_date: "", expiration_date: "" }); setComplianceError(null); setComplianceModalOpen(true); };
-  const toggleProjectAssignment = async (project: Project) => {
-    const existingAssignment = assignments.find((assignment) => assignment.project_id === project.id && assignment.manual_owned);
-    const { error: toggleError } = existingAssignment
-      ? await deactivateAssignment(existingAssignment.id)
-      : await createAssignment({ contractor_id: contractorId, project_id: project.id, assigned_date: new Date().toISOString().slice(0, 10), active: true });
-
-    if (toggleError) throw new Error(toggleError.message);
-    const [current, history] = await Promise.all([
-      getAssignmentsForContractor(contractorId), getAssignmentHistoryForContractor(contractorId),
+  const refreshProjectAssignments = async (projectId?: number) => {
+    const [current, history, controls] = await Promise.all([
+      getAssignmentsForContractor(contractorId), getAssignmentHistoryForContractor(contractorId), getAssignmentSourceControls(contractorId),
     ]);
-    if (current.error || history.error) {
-      throw new Error(`Manual ownership was saved, but assignments could not be refreshed. Reload before making further changes. ${current.error?.message || history.error?.message}`);
+    if (current.error || history.error || controls.error || !controls.data) {
+      throw new Error(`Unable to refresh assignment sources. ${current.error?.message || history.error?.message || controls.error?.message || "Reload and try again."}`);
     }
-    // Merge only this project so concurrent row saves cannot overwrite one another.
-    setAssignments((previous) => [...previous.filter((item) => item.project_id !== project.id), ...(current.data ?? []).filter((item) => item.project_id === project.id)]);
-    setAssignmentHistory((previous) => [...previous.filter((item) => item.project_id !== project.id), ...(history.data ?? []).filter((item) => item.project_id === project.id)]);
+    if (projectId === undefined) {
+      setAssignments(current.data ?? []);
+      setAssignmentHistory(history.data ?? []);
+    } else {
+      setAssignments((previous) => [...previous.filter((item) => item.project_id !== projectId), ...(current.data ?? []).filter((item) => item.project_id === projectId)]);
+      setAssignmentHistory((previous) => [...previous.filter((item) => item.project_id !== projectId), ...(history.data ?? []).filter((item) => item.project_id === projectId)]);
+    }
+    return controls.data;
+  };
+  const toggleProjectAssignment = async (project: Project, source: AssignmentSource, included: boolean, expectedSources: string[], confirmLast: boolean) => {
+    const { error: toggleError } = await setAssignmentSourceControl(contractorId, project.id, source, included, expectedSources, confirmLast);
+    if (toggleError) throw new Error(toggleError.message);
+    return refreshProjectAssignments(project.id);
   };
   const toggleTieredSub = async (company: Contractor) => {
     setTieredSubsError(null);
@@ -943,7 +950,7 @@ export default function ContractorDetailPage() {
 
         <div id="view-projects" role="tabpanel" aria-labelledby="tab-projects" hidden={activeSection !== "projects"} className={styles.workspaceView}>
         <section id="projects" className={`${styles.panel} ${styles.sectionAnchor} rounded-xl border p-4 sm:p-5`}>
-          <ContractorProjectAssignments key={contractorId} contractorName={contractor.company_name} projects={activeProjects} assignments={assignments} onToggle={toggleProjectAssignment} />
+          <ContractorProjectAssignments key={contractorId} contractorName={contractor.company_name} projects={activeProjects} assignments={assignments} canAdd={profile.system_administrator || Boolean(projectPermission?.can_add)} canEdit={profile.system_administrator || Boolean(projectPermission?.can_edit)} onLoadControls={refreshProjectAssignments} onToggle={toggleProjectAssignment} />
         </section>
         </div>
 
