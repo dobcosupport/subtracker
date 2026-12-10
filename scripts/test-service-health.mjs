@@ -52,23 +52,23 @@ test("NJ PWC reports running, stopped, restart-required and recovery states", ()
   assert.match(restarted.recovery, /Restarted 1 time/);
   assert.match(restarted.next_run_label, /no daily sync/);
   const stopped = summarizeNjPwc(worker({ last_heartbeat_at: iso(-200_000), last_error: "Browser   crashed\nbadly", last_error_at: iso(-300_000) }), [], null, now);
-  assert.equal(stopped.state, "offline");
+  assert.equal(stopped.state, "failed");
   assert.equal(stopped.last_error, "Browser crashed badly");
   assert.match(stopped.recovery, /Not running/);
   assert.match(summarizeNjPwc(worker({ current_hash: "b" }), [], null, now).recovery, /Restart required/);
-  assert.equal(summarizeNjPwc(null, [], null, now).state, "not_configured");
+  assert.equal(summarizeNjPwc(null, [], null, now).state, "unknown");
 });
 
 test("Scheduled Email derives health from the one-minute wake-up cadence", () => {
   const row = (age, enabled = true) => ({ enabled, last_polled_at: age === null ? null : iso(-age), stale_claim_seconds: 600 });
   assert.equal(summarizeScheduledEmail(row(30_000), null, now).state, "healthy");
   assert.equal(summarizeScheduledEmail(row(30_000), null, now).next_run_at, iso(30_000));
-  assert.equal(summarizeScheduledEmail(row(240_000), null, now).state, "degraded");
+  assert.equal(summarizeScheduledEmail(row(240_000), null, now).state, "delayed");
   assert.match(summarizeScheduledEmail(row(240_000), null, now).next_run_label, /Overdue/);
-  assert.equal(summarizeScheduledEmail(row(700_000), null, now).state, "offline");
-  assert.equal(summarizeScheduledEmail(row(null), null, now).state, "offline");
-  assert.equal(summarizeScheduledEmail(row(30_000, false), null, now).state, "not_configured");
-  assert.equal(summarizeScheduledEmail(null, null, now).state, "not_configured");
+  assert.equal(summarizeScheduledEmail(row(700_000), null, now).state, "failed");
+  assert.equal(summarizeScheduledEmail(row(null), null, now).state, "unknown");
+  assert.equal(summarizeScheduledEmail(row(30_000, false), null, now).state, "unknown");
+  assert.equal(summarizeScheduledEmail(null, null, now).state, "unknown");
   const failed = summarizeScheduledEmail(row(30_000), { finished_at: iso(-900_000), outcome: "failed", reason: null }, now);
   assert.equal(failed.last_error, "Delivery outcome: failed");
   assert.equal(failed.last_failure_at, iso(-900_000));

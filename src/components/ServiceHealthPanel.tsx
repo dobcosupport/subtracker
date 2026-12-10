@@ -3,14 +3,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { adminFetch } from "@/lib/admin-client";
 import type { ServiceHealth, ServiceState } from "@/lib/service-health";
+import styles from "@/components/style3/style3.module.css";
 
-const tones: Record<ServiceState, string> = {
-  healthy: "bg-emerald-500", degraded: "bg-amber-500", offline: "bg-red-500", not_configured: "bg-slate-400",
-};
-const labels: Record<ServiceState, string> = {
-  healthy: "Healthy", degraded: "Degraded", offline: "Offline", not_configured: "Not configured",
+const badges: Record<ServiceState, { label: string; className: string }> = {
+  healthy: { label: "Healthy", className: styles.good },
+  delayed: { label: "Delayed", className: styles.yellow },
+  failed: { label: "Failed", className: styles.red },
+  unknown: { label: "Unknown", className: styles.neutral },
 };
 const date = (value: string | null) => value ? new Date(value).toLocaleString() : "None";
+const term = { fontWeight: 700 } as const;
+const detail = { margin: 0 } as const;
+const muted = { color: "#6580a6" } as const;
 
 export default function ServiceHealthPanel() {
   const [services, setServices] = useState<ServiceHealth[] | null>(null);
@@ -35,31 +39,37 @@ export default function ServiceHealthPanel() {
     return () => { controller.abort(); window.clearTimeout(initial); window.clearInterval(interval); };
   }, [refresh]);
 
-  return <main className="min-h-screen bg-[#f5f7fb] p-4 text-slate-800 sm:p-8">
-    <div className="mx-auto max-w-5xl rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-      <p className="text-xs font-semibold uppercase tracking-[0.24em] text-slate-400">Administration</p>
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-3xl font-semibold tracking-tight text-slate-900">Service Health</h1>
-        <button type="button" onClick={() => void refresh()} className="text-sm font-medium text-indigo-700 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2">Refresh Status</button>
+  return <div className={styles.page}>
+    <div className={styles.content}>
+      <div className={styles.contentHeader}>
+        <div>
+          <div className={styles.eyebrow}>Administration</div>
+          <h1 className={styles.heading}>Service Health</h1>
+          <p className={styles.description}>Status comes from check-ins recorded in SubTracker{generatedAt ? ` as of ${date(generatedAt)}` : ""}. Configuration alone never counts as healthy.</p>
+        </div>
+        <button type="button" onClick={() => void refresh()} className={styles.primary} style={{ padding: "8px 14px", borderRadius: 6, borderWidth: 1, borderStyle: "solid", fontSize: 13, fontWeight: 600 }}>Refresh Status</button>
       </div>
-      {error ? <p role="alert" className="mt-4 text-sm text-red-700">Service health unavailable: {error}</p> : null}
-      {!services && !error ? <p role="status" className="mt-4 text-sm text-slate-600">Loading service health...</p> : null}
-      <div className="mt-6 grid gap-4 md:grid-cols-2">
-        {services?.map((service) => <article key={service.key} aria-label={service.name} className="rounded-xl border border-slate-200 p-4">
-          <h2 className="text-lg font-semibold text-slate-900">{service.name}</h2>
-          <p role="status" className="mt-2 flex items-center gap-2 text-sm font-semibold">
-            <span aria-hidden="true" className={`h-3 w-3 rounded-full ${tones[service.state]}`} />
-            {labels[service.state]} - {service.status}
-          </p>
-          <dl className="mt-3 space-y-2 text-sm text-slate-700">
-            <div><dt className="font-medium">Last successful execution</dt><dd>{date(service.last_success_at)} <span className="text-slate-500">({service.last_success_label})</span></dd></div>
-            <div><dt className="font-medium">Last failure</dt><dd>{service.last_failure_at || service.last_error ? `${date(service.last_failure_at)} - ${service.last_error ?? "No message recorded"}` : "None reported"}</dd></div>
-            <div><dt className="font-medium">Next scheduled execution</dt><dd>{service.next_run_at ? `${date(service.next_run_at)} ` : ""}<span className="text-slate-500">({service.next_run_label})</span></dd></div>
-            <div><dt className="font-medium">Restart / recovery</dt><dd>{service.recovery}</dd></div>
-          </dl>
-        </article>)}
+      {error ? <p role="alert" className={styles.error}>Service health unavailable: {error}. Displayed status is shown as unknown and may be outdated.</p> : null}
+      {!services && !error ? <p role="status" className={styles.description}>Loading service health...</p> : null}
+      <div style={{ display: "grid", gap: 16, marginTop: 16, gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))" }}>
+        {services?.map((service) => {
+          const badge = error ? badges.unknown : badges[service.state];
+          return <section key={service.key} aria-label={service.name} className={styles.surface} style={{ padding: 20 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <h2 className={styles.heading}>{service.name}</h2>
+              <span role="status" className={`${styles.badge} ${badge.className}`}>{badge.label}</span>
+            </div>
+            <p className={styles.description}>{service.status}</p>
+            <dl style={{ margin: "14px 0 0", display: "grid", gap: 12, fontSize: 13, color: "#294873" }}>
+              <div><dt style={term}>Last successful execution</dt><dd style={detail}>{date(service.last_success_at)} <span style={muted}>({service.last_success_label})</span></dd></div>
+              <div><dt style={term}>Last failure</dt><dd style={detail}>{service.last_failure_at || service.last_error ? `${date(service.last_failure_at)} - ${service.last_error ?? "No message recorded"}` : "None reported"}</dd></div>
+              <div><dt style={term}>Next scheduled execution</dt><dd style={detail}>{service.next_run_at ? `${date(service.next_run_at)} ` : ""}<span style={muted}>({service.next_run_label})</span></dd></div>
+              <div><dt style={term}>Restart / recovery</dt><dd style={detail}>{service.recovery}</dd></div>
+            </dl>
+          </section>;
+        })}
       </div>
-      <p className="mt-6 text-xs text-slate-500">Status is derived from check-ins recorded in SubTracker{generatedAt ? ` as of ${date(generatedAt)}` : ""}. Historical failures remain visible after recovery. Windows task state is not visible to the web app; verify it on the server with Get-ScheduledTask.</p>
+      <p className={styles.description} style={{ marginTop: 16 }}>Historical failures remain visible after recovery. Windows task state is not visible to the web app; verify it on the server with Get-ScheduledTask.</p>
     </div>
-  </main>;
+  </div>;
 }

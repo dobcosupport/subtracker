@@ -1,6 +1,6 @@
 import { classifyWorker, type WorkerHealthRow } from "@/lib/worker-health";
 
-export type ServiceState = "healthy" | "degraded" | "offline" | "not_configured";
+export type ServiceState = "healthy" | "delayed" | "failed" | "unknown";
 
 export interface ServiceHealth {
   key: "nj-pwc" | "scheduled-email";
@@ -70,17 +70,17 @@ export function summarizeNjPwc(
 ): ServiceHealth {
   const base = { key: "nj-pwc" as const, name: "NJ PWC Monitoring Worker" };
   if (!row || !row.enabled) {
-    return { ...base, state: "not_configured", status: "Not configured", last_success_at: null,
+    return { ...base, state: "unknown", status: "Not reported", last_success_at: null,
       last_success_label: "Never", last_failure_at: null, last_error: null, next_run_at: null,
       next_run_label: "Not scheduled", recovery: "No worker has reported." };
   }
   const classified = classifyWorker(row, now);
-  const state: ServiceState = classified.health === "online" ? "healthy" : classified.health === "offline" ? "offline" : "degraded";
+  const state: ServiceState = classified.health === "online" ? "healthy" : classified.health === "offline" ? "failed" : "delayed";
   const starts = events.filter((event) => event.event === "start");
   const lastStart = starts[0]?.received_at ?? row.started_at;
   const recovery = classified.restartRequired
     ? "Restart required: worker code changed after the running process started."
-    : state === "offline"
+    : state === "failed"
       ? "Not running. Automatic restart applies only after the boot task is enabled; otherwise start it manually."
       : starts.length > 1
         ? `Restarted ${starts.length - 1} time(s) in the last 24 hours; last start ${lastStart}.`
@@ -88,7 +88,7 @@ export function summarizeNjPwc(
   const scheduled = schedule?.daily_sync_enabled && schedule.daily_sync_time
     ? nextDailyRun(schedule.daily_sync_time, schedule.daily_sync_timezone || "America/New_York", now) : null;
   return {
-    ...base, state, status: state === "healthy" ? "Running" : state === "offline" ? "Stopped" : "Running (degraded)",
+    ...base, state, status: state === "healthy" ? "Running" : state === "failed" ? "Stopped" : "Running (delayed)",
     last_success_at: row.last_search_at, last_success_label: row.last_search_at ? "Last completed search" : "No search completed yet",
     last_failure_at: row.last_error_at, last_error: cap(row.last_error),
     next_run_at: scheduled,
@@ -106,16 +106,21 @@ export function summarizeScheduledEmail(
     last_error: cap(failure.reason) ?? `Delivery outcome: ${failure.outcome ?? "unknown"}`,
   } : { last_failure_at: null, last_error: null };
   if (!row || !row.enabled) {
-    return { ...base, ...failed, state: "not_configured", status: "Worker gate is off", last_success_at: null,
+    return { ...base, ...failed, state: "unknown", status: "Worker gate is off", last_success_at: null,
       last_success_label: "No wake-up recorded", next_run_at: null, next_run_label: "Not scheduled",
       recovery: "Wake-ups are ignored until the scheduled delivery worker is activated." };
   }
   const age = row.last_polled_at ? now - Date.parse(row.last_polled_at) : Infinity;
-  const state: ServiceState = age <= EMAIL_DEGRADED_MS ? "healthy" : age <= row.stale_claim_seconds * 1000 ? "degraded" : "offline";
+  if (!Number.isFinite(age)) {
+    return { ...base, ...failed, state: "unknown", status: "No wake-up received yet", last_success_at: null,
+      last_success_label: "No wake-up recorded", next_run_at: null, next_run_label: "Expected every minute",
+      recovery: "The worker gate is on but no wake-up has ever been recorded. Check the Windows task." };
+  }
+  const state: ServiceState = age <= EMAIL_DEGRADED_MS ? "healthy" : age <= row.stale_claim_seconds * 1000 ? "delayed" : "failed";
   const next = row.last_polled_at ? Date.parse(row.last_polled_at) + EMAIL_WAKEUP_SECONDS * 1000 : null;
   return {
     ...base, ...failed, state,
-    status: state === "healthy" ? "Receiving wake-ups" : state === "degraded" ? "Wake-ups delayed" : "No recent wake-up",
+    status: state === "healthy" ? "Receiving wake-ups" : state === "delayed" ? "Wake-ups delayed" : "No recent wake-up",
     last_success_at: row.last_polled_at, last_success_label: "Last wake-up received",
     next_run_at: next ? new Date(next).toISOString() : null,
     next_run_label: next && next < now ? "Overdue; expected every minute" : `Every ${EMAIL_WAKEUP_SECONDS} seconds`,
