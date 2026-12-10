@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 
 export default function InitialAdminSetupPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const ensureSystemAdministrator = useCallback(async () => {
+  const ensureSystemAdministrator = async () => {
     setError(null);
     setMessage(null);
     setBusy(true);
@@ -21,12 +21,7 @@ export default function InitialAdminSetupPage() {
     } finally {
       setBusy(false);
     }
-  }, []);
-
-  useEffect(() => {
-    const timeout = window.setTimeout(() => { void ensureSystemAdministrator(); }, 0);
-    return () => window.clearTimeout(timeout);
-  }, [ensureSystemAdministrator]);
+  };
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#f5f7fb] px-5 py-10">
@@ -43,7 +38,7 @@ export default function InitialAdminSetupPage() {
         {message ? <p role="status" className="mt-5 border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{message}</p> : null}
         {error ? <p role="alert" className="mt-5 border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
         <div className="mt-6 flex items-center justify-between gap-3">
-          <button type="button" onClick={() => void ensureSystemAdministrator()} disabled={busy} className="rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">Retry setup</button>
+          <button type="button" onClick={() => void ensureSystemAdministrator()} disabled={busy} className="rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">{error ? "Retry setup" : message ? "Check setup" : "Start setup"}</button>
           <a href="/login" className="text-sm font-medium text-indigo-700 hover:underline">Sign in</a>
         </div>
       </section>

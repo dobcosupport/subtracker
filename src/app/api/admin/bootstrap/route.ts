@@ -22,13 +22,25 @@ async function findAuthUserByEmail(admin: ReturnType<typeof createAdminClient>) 
   }
 }
 
-export async function POST(request: Request) {
+export async function POST() {
   try {
     const admin = createAdminClient();
     let authUser = await findAuthUserByEmail(admin);
     let invitationSent = false;
 
     if (!authUser) {
+      const { data: existingByEmail, error: existingByEmailError } = await admin.from("user_profiles")
+        .select("auth_user_id").eq("email", SYSTEM_ADMIN.email).maybeSingle();
+      if (existingByEmailError) throw existingByEmailError;
+      if (existingByEmail) {
+        return Response.json({ error: "The system administrator email is already attached to another profile. Authorized recovery is required." }, { status: 409 });
+      }
+      const { data: existingProfiles, error: existingProfilesError } = await admin.from("user_profiles")
+        .select("auth_user_id").limit(1);
+      if (existingProfilesError) throw existingProfilesError;
+      if (existingProfiles?.length) {
+        return Response.json({ error: "This installation already has users. Authorized administrator recovery is required." }, { status: 409 });
+      }
       console.log("APP_URL =", process.env.APP_URL);
       console.log("INVITE_REDIRECT =", getInviteRedirect());
       const { data: invitation, error: invitationError } = await admin.auth.admin.inviteUserByEmail(SYSTEM_ADMIN.email, {
@@ -51,19 +63,6 @@ export async function POST(request: Request) {
     }
     if (!authUser) throw new Error("Supabase Auth did not return the system administrator account.");
 
-    const existingUserMetadata = authUser.user_metadata ?? {};
-    const { error: authUpdateError } = await admin.auth.admin.updateUserById(authUser.id, {
-      user_metadata: {
-        ...existingUserMetadata,
-        name: SYSTEM_ADMIN.name,
-        authentication_source: SYSTEM_ADMIN.authentication_source,
-        system_administrator: SYSTEM_ADMIN.system_administrator,
-        protected_user: SYSTEM_ADMIN.protected_user,
-      },
-      ban_duration: "none",
-    });
-    if (authUpdateError) throw authUpdateError;
-
     const { data: existingProfile, error: profileLookupError } = await admin
       .from("user_profiles")
       .select("*")
@@ -71,32 +70,27 @@ export async function POST(request: Request) {
       .maybeSingle();
     if (profileLookupError) throw profileLookupError;
 
-    if (!existingProfile) {
-      const { data: profileByEmail, error: emailLookupError } = await admin
-        .from("user_profiles")
-        .select("auth_user_id")
-        .eq("email", SYSTEM_ADMIN.email)
-        .maybeSingle();
-      if (emailLookupError) throw emailLookupError;
-      if (profileByEmail && profileByEmail.auth_user_id !== authUser.id) {
-        return Response.json({ error: "The system administrator email is already attached to another profile." }, { status: 409 });
+    if (existingProfile) {
+      const banned = authUser.banned_until && Date.parse(authUser.banned_until) > Date.now();
+      if (banned || existingProfile.status !== "Active" || existingProfile.role !== "Administrator"
+        || !existingProfile.system_administrator || !existingProfile.protected_user) {
+        return Response.json({ error: "The existing administrator account requires authorized recovery. No account or permission settings were changed." }, { status: 409 });
       }
+      return Response.json({ message: "System administrator account is already initialized.", invitationSent: false });
     }
 
-    const profilePayload = {
-      ...SYSTEM_ADMIN,
-      auth_user_id: authUser.id,
-      last_login: existingProfile?.last_login ?? authUser.last_sign_in_at ?? null,
-      last_invitation_sent: invitationSent ? new Date().toISOString() : existingProfile?.last_invitation_sent ?? authUser.confirmation_sent_at ?? authUser.invited_at ?? null,
-      invitation_count: (existingProfile?.invitation_count ?? 0) + (invitationSent ? 1 : 0),
-      updated_at: new Date().toISOString(),
-    };
-    const { data: profile, error: profileError } = await admin
+    const { data: profileByEmail, error: emailLookupError } = await admin
       .from("user_profiles")
-      .upsert(profilePayload, { onConflict: "auth_user_id" })
-      .select("*")
-      .single();
-    if (profileError) throw profileError;
+      .select("auth_user_id")
+      .eq("email", SYSTEM_ADMIN.email)
+      .maybeSingle();
+    if (emailLookupError) throw emailLookupError;
+    if (profileByEmail && profileByEmail.auth_user_id !== authUser.id) {
+      return Response.json({ error: "The system administrator email is already attached to another profile." }, { status: 409 });
+    }
+    if (authUser.banned_until && Date.parse(authUser.banned_until) > Date.now()) {
+      return Response.json({ error: "The existing administrator account requires authorized recovery. No account or permission settings were changed." }, { status: 409 });
+    }
 
     const fullPermissions = APP_MODULES.map((module) => ({
       role: SYSTEM_ADMIN.role,
@@ -109,26 +103,43 @@ export async function POST(request: Request) {
     }));
     const { error: permissionsError } = await admin
       .from("role_permissions")
-      .upsert(fullPermissions, { onConflict: "role,module" });
+      .upsert(fullPermissions, { onConflict: "role,module", ignoreDuplicates: true });
     if (permissionsError) throw permissionsError;
 
-    const changed = !existingProfile
-      || existingProfile.role !== SYSTEM_ADMIN.role
-      || existingProfile.status !== SYSTEM_ADMIN.status
-      || existingProfile.system_administrator !== true
-      || existingProfile.protected_user !== true
-      || existingProfile.authentication_source !== SYSTEM_ADMIN.authentication_source;
-    if (changed) {
-      await writeAdministrationAudit(
-        admin,
-        profile as UserProfile,
-        existingProfile ? "SYSTEM_ADMIN_PROTECTED" : "SYSTEM_ADMIN_CREATED",
-        "user",
-        authUser.id,
-        `${SYSTEM_ADMIN.name} (${SYSTEM_ADMIN.email})`,
-        { role: SYSTEM_ADMIN.role, system_administrator: true, protected_user: true }
-      );
+    const profilePayload = {
+      ...SYSTEM_ADMIN,
+      auth_user_id: authUser.id,
+      last_login: authUser.last_sign_in_at ?? null,
+      last_invitation_sent: invitationSent ? new Date().toISOString() : authUser.confirmation_sent_at ?? authUser.invited_at ?? null,
+      invitation_count: invitationSent ? 1 : 0,
+      updated_at: new Date().toISOString(),
+    };
+    const { data: profile, error: profileError } = await admin
+      .from("user_profiles")
+      .insert(profilePayload)
+      .select("*")
+      .single();
+    if (profileError) {
+      if (profileError.code === "23505") {
+        const { data: concurrent, error: concurrentError } = await admin.from("user_profiles")
+          .select("*").eq("auth_user_id", authUser.id).maybeSingle();
+        if (concurrentError) throw concurrentError;
+        if (concurrent?.status === "Active" && concurrent.role === "Administrator"
+          && concurrent.system_administrator && concurrent.protected_user) {
+          return Response.json({ message: "System administrator account is already initialized.", invitationSent: false });
+        }
+      }
+      throw profileError;
     }
+    await writeAdministrationAudit(
+      admin,
+      profile as UserProfile,
+      "SYSTEM_ADMIN_CREATED",
+      "user",
+      authUser.id,
+      `${SYSTEM_ADMIN.name} (${SYSTEM_ADMIN.email})`,
+      { role: SYSTEM_ADMIN.role, system_administrator: true, protected_user: true }
+    );
 
     return Response.json({
       message: invitationSent

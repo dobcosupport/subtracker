@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import AppSidebar from "@/components/AppSidebar";
 import { canAccessCommunications, canAccessEmailCommunications, canAccessLogs, canAccessModule, moduleForPath } from "@/lib/permissions";
@@ -17,7 +17,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   // Invitation and recovery pages validate their own link/session without application access.
   const isPublicPage = ["/login", "/setup", "/invite", "/reset-password"].includes(pathname);
-  const bootstrapStarted = useRef(false);
   const [profile, setProfile] = useState<SessionProfile | null>(null);
   const [accessError, setAccessError] = useState<string | null>(null);
 
@@ -44,14 +43,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     };
 
     const restoreSession = async () => {
-      if (!bootstrapStarted.current) {
-        bootstrapStarted.current = true;
-        try {
-          await fetch("/api/admin/bootstrap", { method: "POST", cache: "no-store" });
-        } catch {
-          // Continue to session restoration if the seed endpoint is unavailable.
-        }
-      }
       const { data: { session } } = await supabase.auth.getSession();
       if (!active) return;
       if (!session) {

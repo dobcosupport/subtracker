@@ -537,6 +537,19 @@ Administrator Add/Edit/Delete flags for that module are false. The database
 constraint is unchanged. `node scripts\test-admin-bootstrap.mjs` executes the
 actual handler repeatedly against that constraint in an isolated database.
 
+Follow-up candidate, not yet deployed: normal application navigation no longer
+invokes administrator bootstrap. The existing Initial Setup page requires an
+explicit Start setup action; repeated setup is read-only for an initialized
+administrator. First-time setup and missing-profile recovery insert only missing
+Administrator permission rows without changing existing role settings. Existing
+accounts are not unbanned, reactivated, or rewritten; inconsistent accounts
+require authorized recovery. A new Auth invitation is permitted only when the
+installation has no existing profiles; a missing administrator in an existing
+installation requires authorized recovery rather than silently recreating the
+account. Password recovery remains the separate existing flow. Synthetic checks
+cover initialization, recovery, repeat calls, existing role settings and
+concurrent profile creation.
+
 An explicit successful NJ PWC tracking retry refreshes the authoritative
 Contractors directory before closing Add Contractor, just like normal Save.
 It does not create another contractor or introduce polling/automatic retries.

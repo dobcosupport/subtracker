@@ -184,6 +184,8 @@ try {
     assert.equal(await otherPage.locator('summary[aria-label="Account menu"]').count(), 1);
   }
   await otherRoutes.close();
+  assert.equal(requests.filter(request => request === "/api/admin/bootstrap").length, 0,
+    "Authenticated application navigation never invokes administrator bootstrap.");
 
   for (const authenticated of [false, true]) {
     const authContext = await fixtureContext(authenticated);
@@ -193,7 +195,7 @@ try {
       await authPage.goto(`${app}${path}`);
       if (path === "/invite") await authPage.getByText(authenticated ? "Welcome to SubTracker" : "Invitation link invalid or expired", { exact: true }).waitFor();
       else if (path === "/reset-password") await authPage.getByText(authenticated ? "Reset your password" : "Reset link invalid or expired", { exact: true }).waitFor();
-      else if (path === "/setup") await authPage.getByText("System administrator account is ready.", { exact: true }).waitFor();
+      else if (path === "/setup") await authPage.getByRole("button", { name: "Start setup", exact: true }).waitFor();
       else await authPage.locator("main").waitFor();
       assert.equal(new URL(authPage.url()).pathname, path, `${path} is not redirected by AppShell`);
       assert.equal(await authPage.locator("#app-navigation").count(), 0);
@@ -201,12 +203,21 @@ try {
       assert.ok(!requests.slice(start).some(request => request === "/api/auth/session"
         || (path !== "/setup" && request === "/api/admin/bootstrap")),
         `${path} bypasses application profile/bootstrap checks`);
-      if (path === "/setup") assert.equal(requests.slice(start).filter(request => request === "/api/admin/bootstrap").length, 1,
-        "Setup retains its own existing bootstrap request without a duplicate shell bootstrap.");
+      if (path === "/setup") {
+        assert.equal(requests.slice(start).filter(request => request === "/api/admin/bootstrap").length, 0,
+          "Opening setup does not automatically invoke bootstrap.");
+        await authPage.getByRole("button", { name: "Start setup", exact: true }).click();
+        await authPage.getByText("System administrator account is ready.", { exact: true }).waitFor();
+        assert.equal(requests.slice(start).filter(request => request === "/api/admin/bootstrap").length, 1,
+          "Explicit setup invokes bootstrap exactly once.");
+      }
     }
     if (!authenticated) {
+      const start = requests.length;
       await authPage.goto(`${app}/contractors`);
       await authPage.waitForURL(`${app}/login?next=%2Fcontractors`);
+      assert.equal(requests.slice(start).filter(request => request === "/api/admin/bootstrap").length, 0,
+        "Unauthenticated private-page navigation does not invoke bootstrap.");
     }
     await authContext.close();
   }
