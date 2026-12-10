@@ -98,8 +98,12 @@ The source-control implementation requires
 and [20261224_project_assignment_batch_save.sql](../supabase/20261224_project_assignment_batch_save.sql).
 On 2026-12-10, read-only production inspection confirmed the first migration's
 reviewed functions and the absence of the batch migration. The exact batch
-migration passed a lock-limited production-schema validation that rolled back;
-apply it only after the release gates pass, and do not reapply the first migration.
+migration passed a lock-limited production-schema validation that rolled back,
+then was applied once. Post-apply checks confirmed 3,472 source-control rows,
+valid revisions, the version trigger, authenticated-only batch execution, and
+the reviewed batch-function fingerprint `ed361a448d03662006786ff1b76832ea`.
+NJ PWC registration and reconciliation function fingerprints were unchanged.
+Neither migration should be reapplied.
 The normal localhost application uses production Supabase, so use intercepted
 browser fixtures and disposable SQL for validation, not live contractor edits.
 
