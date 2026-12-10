@@ -172,10 +172,20 @@ try {
   await db.exec(completionGuard);
   const relationshipPermissions = read("supabase/20261225_project_relationship_edit_permissions.sql");
   const lifecycleBeforePermissions = (await one("SELECT pg_get_functiondef('project_lifecycle_action(integer,uuid,text,text,integer,text,text)'::regprocedure) value")).value;
+  await db.exec("BEGIN");
+  await db.exec(lifecycleBeforePermissions.replace("Another import or relationship operation is active", "Synthetic unexpected lifecycle change"));
+  await assert.rejects(db.exec(relationshipPermissions), /differs from the reviewed production baseline/);
+  await db.exec("ROLLBACK");
+  assert.equal((await one("SELECT pg_get_functiondef('project_lifecycle_action(integer,uuid,text,text,integer,text,text)'::regprocedure) value")).value, lifecycleBeforePermissions,
+    "A substantive lifecycle change is rejected without modifying the function");
   await assert.rejects(db.exec(relationshipPermissions.replace("NOTIFY pgrst", "SELECT 1/0; NOTIFY pgrst")), /division by zero/);
   await db.exec("ROLLBACK");
   assert.equal((await one("SELECT pg_get_functiondef('project_lifecycle_action(integer,uuid,text,text,integer,text,text)'::regprocedure) value")).value, lifecycleBeforePermissions);
-  await db.exec(relationshipPermissions);
+  await assert.rejects(db.exec(relationshipPermissions.replace(/\r\n/g,"\n").replace("NOTIFY pgrst", "SELECT 1/0; NOTIFY pgrst")), /division by zero/);
+  await db.exec("ROLLBACK");
+  assert.equal((await one("SELECT pg_get_functiondef('project_lifecycle_action(integer,uuid,text,text,integer,text,text)'::regprocedure) value")).value, lifecycleBeforePermissions,
+    "LF migration text matches a CRLF function without changing history on rollback");
+  await db.exec(relationshipPermissions.replace(/\r\n/g,"\n"));
   const lifecycleFields = ["completed_at", "completed_by", "cancelled_at", "cancelled_by"];
   const projectColumns = (await rows("SELECT column_name FROM information_schema.columns WHERE table_name='projects' AND table_schema='public'")).map(row => row.column_name);
   assert(lifecycleFields.every(field => projectColumns.includes(field)), "Pending migration defines every authoritative completion/cancellation field");

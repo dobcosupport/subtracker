@@ -79,7 +79,9 @@ separately approved workflow; old assignment periods must not be reactivated.
   active-project, active-assignment, source, confirmation and stale-review
   safeguards. The permission change requires the pending
   [20261225_project_relationship_edit_permissions.sql](../supabase/20261225_project_relationship_edit_permissions.sql)
-  migration; it has not been applied to production.
+  migration; it has not been applied to production. The migration requires the
+  reviewed lifecycle function fingerprint and accepts LF or CRLF line endings;
+  substantive function drift stops the migration without changes.
 - Each uses the existing ownership advisory lock and a project row lock. Stale
   reviews return a conflict, without automatic retries.
 - The private shared assignment-ending function clears effective ownership,
