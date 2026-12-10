@@ -13,7 +13,7 @@ const user = { id: "00000000-0000-0000-0000-000000000001", email: "fixture@examp
 const modules = ["dashboard", "contractors", "projects", "documents", "compliance", "followups",
   "communications_summary", "reports", "users", "roles", "company_merge", "imports", "audit", "compliance_sync", "settings"];
 const navigation = ["Dashboard", "Contractors", "Projects", "Documents", "Compliance", "Follow-Ups",
-  "Email Communications", "Reports", "User Management", "Roles & Permissions", "Company Merge", "Import / Export", "Logs", "Compliance Sync", "Settings"];
+  "Email Communications", "Reports", "User Management", "Roles & Permissions", "Company Merge", "Import / Export", "Logs", "Compliance Sync", "Service Health", "Settings"];
 const contractors = [
   { id: 1, company_name: "Alpha Contractor", trade: "Concrete", active: true, material_vendor_only: false, phone: "555-0101" },
   { id: 2, company_name: "Beta Vendor", trade: null, active: true, material_vendor_only: true },

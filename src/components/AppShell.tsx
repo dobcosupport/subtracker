@@ -96,9 +96,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <SessionContext.Provider value={profile}>
-      {pathname === "/" || pathname === "/contractors" || pathname.startsWith("/contractors/") || pathname === "/projects" || pathname === "/reports" || pathname === "/email-communications" || pathname === "/documents" || pathname === "/compliance" || pathname === "/followups" ? <Style3Shell>
+      {pathname === "/" || pathname === "/contractors" || pathname.startsWith("/contractors/") || pathname === "/projects" || pathname === "/reports" || pathname === "/email-communications" || pathname === "/documents" || pathname === "/compliance" || pathname === "/followups" || pathname === "/admin/service-health" ? <Style3Shell>
         {pathname !== "/" && !pathname.startsWith("/contractors/") ? <>
-          <Style3Header pageName={pathname === "/projects" ? "Projects" : pathname === "/reports" ? "Reports" : pathname === "/email-communications" ? "Email Communications" : pathname === "/documents" ? "Documents" : pathname === "/compliance" ? "Compliance" : pathname === "/followups" ? "Follow-Ups" : "Contractors"} help={pathname === "/projects"
+          <Style3Header pageName={pathname === "/projects" ? "Projects" : pathname === "/reports" ? "Reports" : pathname === "/email-communications" ? "Email Communications" : pathname === "/documents" ? "Documents" : pathname === "/compliance" ? "Compliance" : pathname === "/followups" ? "Follow-Ups" : pathname === "/admin/service-health" ? "Service Health" : "Contractors"} help={pathname === "/projects"
             ? "Manage active projects or review completed projects and their retained contractor assignments and history."
             : pathname === "/reports"
             ? "Choose a report, filter its results, or export authorized contractor data using custom fields and saved templates."
@@ -106,6 +106,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             : pathname === "/documents" ? "Compliance documents remain associated with their authoritative contractor and compliance records."
             : pathname === "/compliance" ? "Review current compliance records and filter the directory by calculated status or expiration window."
             : pathname === "/followups" ? "Review open and waiting-response items. Manage each follow-up on its company card."
+            : pathname === "/admin/service-health" ? "Monitor the NJ PWC worker and Scheduled Email wake-up from recorded check-ins."
             : "Search and manage contractors using the controls below. Use the navigation to open each module."} />
           <div className={shellStyles.workspace}>{children}</div>
         </> : children}
