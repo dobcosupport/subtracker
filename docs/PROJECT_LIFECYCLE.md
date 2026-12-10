@@ -93,14 +93,33 @@ checkbox. A stale/failed review can be reloaded explicitly.
 
 ## Contractor assignment sources
 
-The source-control implementation is a local candidate. The migrations
+The source-control implementation requires
 [20261223_project_assignment_source_controls.sql](../supabase/20261223_project_assignment_source_controls.sql)
-and [20261224_project_assignment_batch_save.sql](../supabase/20261224_project_assignment_batch_save.sql)
-have not been applied to production. Review the current schema and deploy only
-after explicit approval, in that order; the contractor window remains readable
-but its source controls and batch saving require both migrations. The normal localhost
-application uses production Supabase, so use intercepted browser fixtures and
-disposable SQL for validation, not live contractor edits.
+and [20261224_project_assignment_batch_save.sql](../supabase/20261224_project_assignment_batch_save.sql).
+On 2026-12-10, read-only production inspection confirmed the first migration's
+reviewed functions and the absence of the batch migration. The exact batch
+migration passed a lock-limited production-schema validation that rolled back;
+apply it only after the release gates pass, and do not reapply the first migration.
+The normal localhost application uses production Supabase, so use intercepted
+browser fixtures and disposable SQL for validation, not live contractor edits.
+
+### Release lint baseline
+
+The isolated assignment release is based on production commit
+`3fe7d99cba9515b0f06d452789919c0967611686`. Repository-wide `npm run lint`
+reports five existing `react-hooks/set-state-in-effect` errors: three in
+`src/app/contractors/page.tsx` (lines 598, 615, 883), one in
+`src/app/imports/page.tsx` (line 79), and one in `src/app/projects/page.tsx`
+(line 148). Those files, `eslint.config.mjs`, `package.json`, and
+`package-lock.json` are byte-identical to that production commit. Their Git blob
+IDs are respectively `0c95f38f7f76b61ae30934671fd8ff1845fc5245`,
+`2ba91818c9834284f6cdfe6e2c130b4dd2e7d93d`,
+`6329ca730ed591d1bcd00afe3cba1b8c03d6849d`,
+`05e726d1b4201bc8c7716d2b058279676582e8c0`,
+`f6165650c8906914b24eec2b4b13e8d84072a9cb`, and
+`dff1ad8bfc481f305117e7e663d0166c6048054c`. No unrelated
+application files were changed to suppress these findings. Focused lint on all
+changed application and JavaScript test files passes.
 
 The existing Manage Project Assignments window controls Manual, Procore, myCOI
 and Merge independently. Project Add permission is required to restore a source;

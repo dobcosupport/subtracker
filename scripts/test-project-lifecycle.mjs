@@ -460,37 +460,37 @@ try {
   `);
   await db.exec(read("supabase/20261223_project_assignment_source_controls.sql"));
   const complianceBeforeSourceControl = await rows("SELECT * FROM compliance_records ORDER BY id");
-  await db.exec("INSERT INTO projects(id,project_number,project_name,status,public_works) VALUES(15,'SOURCE-CONTROL','Synthetic source control','Active',true)");
-  await db.query("SELECT set_project_assignment_source(1,15,'PROCORE',true)");
-  const firstPeriod = await one("SELECT id FROM contractor_projects WHERE contractor_id=1 AND project_id=15 AND active");
-  await db.query("SELECT set_project_assignment_control(1,15,'PROCORE',false,ARRAY['PROCORE'],true)");
+  await db.exec("INSERT INTO projects(id,project_number,project_name,status,public_works) VALUES(9015,'SOURCE-CONTROL','Synthetic source control','Active',true)");
+  await db.query("SELECT set_project_assignment_source(1,9015,'PROCORE',true)");
+  const firstPeriod = await one("SELECT id FROM contractor_projects WHERE contractor_id=1 AND project_id=9015 AND active");
+  await db.query("SELECT set_project_assignment_control(1,9015,'PROCORE',false,ARRAY['PROCORE'],true)");
   const ended = await one("SELECT active,ended_at,ended_by,original_sources FROM contractor_projects WHERE id=$1", [firstPeriod.id]);
   assert.equal(ended.active, false);
   assert.ok(ended.ended_at);
   assert.equal(ended.ended_by, admin);
   assert.deepEqual(ended.original_sources, ["PROCORE"]);
-  await db.query("SELECT set_project_assignment_control(1,15,'PROCORE',true,ARRAY[]::text[],false)");
-  assert.notEqual((await one("SELECT id FROM contractor_projects WHERE contractor_id=1 AND project_id=15 AND active")).id, firstPeriod.id,
+  await db.query("SELECT set_project_assignment_control(1,9015,'PROCORE',true,ARRAY[]::text[],false)");
+  assert.notEqual((await one("SELECT id FROM contractor_projects WHERE contractor_id=1 AND project_id=9015 AND active")).id, firstPeriod.id,
     "Restoring an excluded source creates a new assignment period");
-  await db.query("SELECT set_project_assignment_control(1,15,'PROCORE',false,ARRAY['PROCORE'],true)");
-  await action(15, "complete");
-  await assert.rejects(db.query("SELECT set_project_assignment_control(1,15,'PROCORE',true,ARRAY[]::text[],false)"), error => error.code === "PT409");
+  await db.query("SELECT set_project_assignment_control(1,9015,'PROCORE',false,ARRAY['PROCORE'],true)");
+  await action(9015, "complete");
+  await assert.rejects(db.query("SELECT set_project_assignment_control(1,9015,'PROCORE',true,ARRAY[]::text[],false)"), error => error.code === "PT409");
   assert.deepEqual(await rows("SELECT * FROM compliance_records ORDER BY id"), complianceBeforeSourceControl,
     "Source changes and terminal project guards preserve company-level compliance");
   console.log("PASS: source controls preserve lifecycle periods and actors, respect completed-project guards, and leave company compliance untouched.");
   await db.exec(read("supabase/20261224_project_assignment_batch_save.sql"));
-  await db.exec("INSERT INTO projects(id,project_number,project_name,status,public_works) VALUES(16,'BATCH-16','Synthetic batch old','Active',true),(17,'BATCH-17','Synthetic batch new','Active',true)");
-  await db.query("SELECT set_project_assignment_source(1,16,'MANUAL',true)");
+  await db.exec("INSERT INTO projects(id,project_number,project_name,status,public_works) VALUES(9016,'BATCH-16','Synthetic batch old','Active',true),(9017,'BATCH-17','Synthetic batch new','Active',true)");
+  await db.query("SELECT set_project_assignment_source(1,9016,'MANUAL',true)");
   const batchSnapshot = async (projectId, changes) => {
     const active = await one("SELECT id,ownership_sources FROM contractor_projects WHERE contractor_id=1 AND project_id=$1 AND active", [projectId]);
     return { project_id: projectId, expected_assignment_id: active?.id ?? null, expected_sources: active?.ownership_sources ?? [],
       expected_controls: await rows("SELECT source,present,excluded,revision FROM project_assignment_source_controls WHERE contractor_id=1 AND project_id=$1 ORDER BY source", [projectId]), changes };
   };
-  const lifecycleBatch = [await batchSnapshot(16, [{ source: "MANUAL", included: false }]),
-    await batchSnapshot(17, [{ source: "MANUAL", included: true }])];
+  const lifecycleBatch = [await batchSnapshot(9016, [{ source: "MANUAL", included: false }]),
+    await batchSnapshot(9017, [{ source: "MANUAL", included: true }])];
   await db.query("SELECT save_project_assignment_controls(1,$1::jsonb,true)", [JSON.stringify(lifecycleBatch)]);
-  assert.ok((await one("SELECT ended_at FROM contractor_projects WHERE contractor_id=1 AND project_id=16 AND NOT active")).ended_at);
-  assert.equal((await one("SELECT active FROM contractor_projects WHERE contractor_id=1 AND project_id=17 AND active")).active, true);
+  assert.ok((await one("SELECT ended_at FROM contractor_projects WHERE contractor_id=1 AND project_id=9016 AND NOT active")).ended_at);
+  assert.equal((await one("SELECT active FROM contractor_projects WHERE contractor_id=1 AND project_id=9017 AND active")).active, true);
   assert.deepEqual(await rows("SELECT * FROM compliance_records ORDER BY id"), complianceBeforeSourceControl);
   console.log("PASS: atomic source batch respects project lifecycle and preserves company compliance.");
 

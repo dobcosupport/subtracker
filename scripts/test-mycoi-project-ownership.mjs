@@ -293,7 +293,15 @@ try {
   for (const name of ["nj_pwc_assignment_reason", "nj_pwc_assignment_qualifies", "nj_pwc_daily_contractor_eligible"]) {
     await db.exec(definition("supabase/20261216_project_compliance_assessment_foundation.sql", name));
   }
-  await db.exec(definition("supabase/20261222_nj_pwc_registration_monitoring_eligibility.sql", "nj_pwc_registration_monitoring_eligible"));
+  await db.exec(`CREATE FUNCTION public.nj_pwc_registration_monitoring_eligible(p_contractor_id INTEGER)
+    RETURNS BOOLEAN LANGUAGE SQL STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+      SELECT EXISTS (SELECT 1 FROM public.contractors c WHERE c.id=p_contractor_id AND c.active
+        AND nullif(btrim(c.company_name),'') IS NOT NULL AND c.material_vendor_only IS FALSE
+        AND (upper(btrim(coalesce(c.state,''))) IN ('NJ','NEW JERSEY') OR EXISTS (
+          SELECT 1 FROM public.contractor_projects cp JOIN public.projects p ON p.id=cp.project_id
+          WHERE cp.contractor_id=c.id AND public.nj_pwc_assignment_qualifies(
+            c.active,c.company_name,c.material_vendor_only,cp.active,p.status,p.public_works))))
+    $$;`);
   await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [actor]);
   await db.exec("SET ROLE authenticated");
   await assert.rejects(db.query("SELECT set_project_assignment_control(1,1,'MANUAL',false,ARRAY[]::text[],false)"), /changed/);
