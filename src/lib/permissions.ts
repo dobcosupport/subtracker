@@ -38,6 +38,7 @@ export function moduleForPath(pathname: string): AppModule {
   if (pathname.startsWith("/admin/roles")) return "roles";
   if (pathname.startsWith("/admin/audit")) return "audit";
   if (pathname.startsWith("/admin/compliance-sync")) return "compliance_sync";
+  if (pathname.startsWith("/admin/service-health")) return "settings";
   if (pathname.startsWith("/admin/company-merge")) return "company_merge";
   if (pathname.startsWith("/contractors")) return "contractors";
   if (pathname.startsWith("/compliance")) return "compliance";

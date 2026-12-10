@@ -15,6 +15,7 @@ const icons: Record<string, ReactNode> = {
   "Import / Export": <><path d="M3 8h17m-4-4 4 4-4 4M21 16H4m4-4-4 4 4 4" /></>,
   Logs: <><path d="M9 6h12M9 12h12M9 18h12M4 6h1M4 12h1M4 18h1" /></>,
   "Compliance Sync": <><path d="M4 10a8 8 0 0 1 14-4l2 2M20 4v4h-4M20 14a8 8 0 0 1-14 4l-2-2M4 20v-4h4" /></>,
+  "Service Health": <><path d="M3 12h4l2-6 4 12 2-6h6" /></>,
   Settings: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2" /></>,
   Calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4M17 3v4M3 10h18M7 14h2M12 14h2M7 18h2" /></>,
   Search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5" /></>,

@@ -28,6 +28,7 @@ const administrationItems = [
   { label: "Import / Export", href: "/imports", module: "imports" },
   { label: "Logs", href: "/admin/audit", module: "audit" },
   { label: "Compliance Sync", href: "/admin/compliance-sync", module: "compliance_sync" },
+  { label: "Service Health", href: "/admin/service-health", module: "settings" },
   { label: "Settings", href: "/settings", module: "settings" },
 ] as const;
 
