@@ -170,6 +170,12 @@ try {
   await db.exec("ROLLBACK");
   assert.equal(await fixtureSnapshot(), beforeCompletionMigration, "Late migration failure restores schema, rows and audits");
   await db.exec(completionGuard);
+  const relationshipPermissions = read("supabase/20261225_project_relationship_edit_permissions.sql");
+  const lifecycleBeforePermissions = (await one("SELECT pg_get_functiondef('project_lifecycle_action(integer,uuid,text,text,integer,text,text)'::regprocedure) value")).value;
+  await assert.rejects(db.exec(relationshipPermissions.replace("NOTIFY pgrst", "SELECT 1/0; NOTIFY pgrst")), /division by zero/);
+  await db.exec("ROLLBACK");
+  assert.equal((await one("SELECT pg_get_functiondef('project_lifecycle_action(integer,uuid,text,text,integer,text,text)'::regprocedure) value")).value, lifecycleBeforePermissions);
+  await db.exec(relationshipPermissions);
   const lifecycleFields = ["completed_at", "completed_by", "cancelled_at", "cancelled_by"];
   const projectColumns = (await rows("SELECT column_name FROM information_schema.columns WHERE table_name='projects' AND table_schema='public'")).map(row => row.column_name);
   assert(lifecycleFields.every(field => projectColumns.includes(field)), "Pending migration defines every authoritative completion/cancellation field");
@@ -194,6 +200,24 @@ try {
   const action = async (id, kind, assignment = null, reason = null, source = null, token = null, actor = admin) =>
     (await one("SELECT project_lifecycle_action($1,$2,$3,$4,$5,$6,$7) value",
       [id, actor, token ?? (await review(id)).token, kind, assignment, reason, source])).value;
+  const projectEditor = "00000000-0000-0000-0000-000000000003";
+  await db.query("INSERT INTO auth.users VALUES($1)", [projectEditor]);
+  await db.query("INSERT INTO user_profiles VALUES($1,'Fixture Editor','editor@example.invalid','Compliance Manager','Active',false)", [projectEditor]);
+  await db.exec("INSERT INTO role_permissions(role,module,can_view,can_edit) VALUES('Compliance Manager','projects',true,true),('Manager','projects',true,false)");
+  await db.exec("INSERT INTO projects(id,project_number,project_name,status,public_works) VALUES(9021,'PERMISSION','Synthetic permission test','Active',true); INSERT INTO contractors(id,company_name,active) VALUES(9021,'Synthetic permission contractor',true)");
+  await db.query("SELECT set_project_assignment_source(9021,9021,'PROCORE',true)");
+  await db.query("SELECT set_project_assignment_source(9021,9021,'MYCOI',true)");
+  const permissionAssignment = (await review(9021)).assignments[0].id;
+  await assert.rejects(action(9021,"detach",permissionAssignment,null,"PROCORE",null,viewer), error => error.code === "42501");
+  await assert.rejects(action(9021,"end",permissionAssignment,"Work Complete",null,null,viewer), error => error.code === "42501");
+  await assert.rejects(action(9021,"complete",null,null,null,null,projectEditor), error => error.code === "42501");
+  const editorDetached = await action(9021,"detach",permissionAssignment,null,"PROCORE",null,projectEditor);
+  assert.deepEqual(editorDetached.assignments[0].ownership_sources, ["PROCORE","MYCOI"]);
+  assert.ok(editorDetached.assignments[0].detached_designations.PROCORE);
+  const editorEnded = await action(9021,"end",permissionAssignment,"Work Complete",null,null,projectEditor);
+  assert.equal(editorEnded.assignments[0].active, false);
+  assert.deepEqual(editorEnded.assignments[0].original_sources, ["MYCOI","PROCORE"]);
+  console.log("PASS: Project Edit authorizes relationship actions without administrator privileges; view-only and non-admin project completion are denied.");
   const preserved = async () => JSON.stringify(await rows(`SELECT
     (SELECT jsonb_agg(c) FROM compliance_records c) compliance,
     (SELECT jsonb_agg(d) FROM documents d) documents,
@@ -404,6 +428,10 @@ try {
   }
   let apiActor = admin, apiCalls = 0;
   const apiAdmin = {
+    from() {
+      const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: { can_edit: apiActor === projectEditor }, error: null }) };
+      return query;
+    },
     async rpc(name, args) {
       apiCalls++;
       try {
@@ -415,10 +443,11 @@ try {
   };
   const server = { AdminApiError: ApiError,
     jsonError: error => Response.json({ error: error.message }, { status: error.status ?? 500 }),
-    requireModulePermission: async request => {
+    requireModulePermission: async (request, _module, actionName) => {
       if (!request.headers.get("authorization")) throw new ApiError("Authentication required", 401);
+      if (apiActor === viewer && actionName === "edit") throw new ApiError("Project Edit permission required", 403);
       return { admin: apiAdmin, actor: { id: apiActor },
-        profile: { system_administrator: apiActor === admin, role: apiActor === admin ? "Administrator" : "Manager" } };
+        profile: { system_administrator: apiActor === admin, role: apiActor === admin ? "Administrator" : apiActor === projectEditor ? "Compliance Manager" : "Manager" } };
     } };
   const mod = { exports: {} };
   vm.runInNewContext(ts.transpileModule(read("src/app/api/projects/[id]/lifecycle/route.ts"), {
@@ -434,7 +463,51 @@ try {
   assert.equal((await call(999)).status, 404);
   apiActor = viewer;
   assert.equal((await call(4, { action: "complete", token: (await review(4)).token })).status, 403);
-  assert.equal((await (await call(4)).json()).canManage, false);
+  const viewerReview = await (await call(4)).json();
+  assert.equal(viewerReview.canManage, false);
+  assert.equal(viewerReview.canEditAssignments, false);
+  apiActor = projectEditor;
+  const editorReview = await (await call(4)).json();
+  assert.equal(editorReview.canManage, false);
+  assert.equal(editorReview.canEditAssignments, true);
+  assert.equal((await call(4, { action: "complete", token: editorReview.token })).status, 403);
+  await db.exec("INSERT INTO projects(id,project_number,project_name,status,public_works) VALUES(9022,'API-PERMISSION','Synthetic API permission test','Active',true); INSERT INTO contractors(id,company_name,active) VALUES(9022,'Synthetic API permission contractor',true)");
+  await db.query("SELECT set_project_assignment_source(9022,9022,'PROCORE',true)");
+  const apiAssignment = (await review(9022)).assignments[0].id;
+  const permissionReview = await (await call(9022)).json();
+  apiActor = viewer;
+  assert.equal((await call(9022, { action: "detach", token: permissionReview.token, assignment: apiAssignment, source: "PROCORE" })).status, 403);
+  apiActor = projectEditor;
+  const detachedResponse = await call(9022, { action: "detach", token: permissionReview.token, assignment: apiAssignment, source: "PROCORE" });
+  assert.equal(detachedResponse.status, 200);
+  const detachedReview = await detachedResponse.json();
+  assert.equal(detachedReview.canEditAssignments, true);
+  assert.equal(detachedReview.canManage, false);
+  assert.equal((await call(9022, { action: "end", token: detachedReview.token, assignment: apiAssignment, reason: "Work Complete" })).status, 200);
+  const requireComponent = createRequire(import.meta.url);
+  const renderToStaticMarkup = requireComponent("react-dom/server").renderToStaticMarkup;
+  const renderRelationshipPanel = (canManage, canEditAssignments) => {
+    let stateIndex = 0;
+    const component = { exports: {} };
+    vm.runInNewContext(ts.transpileModule(read("src/components/projects/ProjectLifecyclePanel.tsx"), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
+    }).outputText, { module: component, exports: component.exports, require: name => {
+      if (name === "react") return { useEffect() {}, useState: initial => [stateIndex++ === 0 ? { ...permissionReview, canManage, canEditAssignments } : initial, () => {}] };
+      if (name === "@/services/project-lifecycle") return { loadProjectLifecycle() {} };
+      return requireComponent(name);
+    } });
+    return renderToStaticMarkup(component.exports.default({ projectId: 9022, onChanged: async () => {} }));
+  };
+  const editorPanel = renderRelationshipPanel(false, true);
+  assert.match(editorPanel, /Mark Work Complete/);
+  assert.match(editorPanel, /Detach Procore/);
+  assert.doesNotMatch(editorPanel, />Complete Project<\/button>/);
+  const viewerPanel = renderRelationshipPanel(false, false);
+  assert.doesNotMatch(viewerPanel, /Mark Work Complete|Detach Procore/);
+  const adminPanel = renderRelationshipPanel(true, true);
+  assert.match(adminPanel, /Mark Work Complete/);
+  assert.match(adminPanel, /Detach Procore/);
+  assert.match(adminPanel, />Complete Project<\/button>/);
   apiActor = admin;
   let before = apiCalls;
   assert.equal((await call(4, { action: "complete", token: (await review(4)).token, actor: viewer })).status, 400);
@@ -443,7 +516,9 @@ try {
   assert.equal(apiCalls, before);
   assert.equal((await call(4, { action: "complete", token: "0".repeat(32) })).status, 409);
   assert.equal(apiCalls, before + 1, "Stale conflict executes exactly once");
-  assert.equal((await call(4)).status, 200);
+  const adminReview = await (await call(4)).json();
+  assert.equal(adminReview.canManage, true);
+  assert.equal(adminReview.canEditAssignments, true);
   console.log("PASS: actual API handler authentication/admin restriction, identifier/payload/actor validation, 404, controlled single 409 and authoritative read state.");
 
   await db.exec(`
@@ -821,6 +896,20 @@ try {
         const row = actionTable.getByRole("row").filter({ hasText: name });
         assert.deepEqual(await row.getByRole("button").allTextContents(), labels);
       }
+      apiActor = projectEditor;
+      await panel.getByRole("button", { name: "Reload Review", exact: true }).click();
+      await panel.getByRole("button", { name: "Complete Project", exact: true }).waitFor({ state: "hidden" });
+      assert.equal(await actionTable.getByRole("row").filter({ hasText: "Beacon Mechanical Services" }).getByRole("button", { name: "Mark Work Complete" }).count(), 1);
+      assert.equal(await actionTable.getByRole("row").filter({ hasText: "Beacon Mechanical Services" }).getByRole("button", { name: "Detach Procore" }).count(), 1);
+      apiActor = viewer;
+      await panel.getByRole("button", { name: "Reload Review", exact: true }).click();
+      await panel.getByText("Current assignment / read-only").first().waitFor();
+      assert.equal(await actionTable.getByRole("button", { name: "Mark Work Complete" }).count(), 0);
+      assert.equal(await actionTable.getByRole("button", { name: "Detach Procore" }).count(), 0);
+      apiActor = admin;
+      await panel.getByRole("button", { name: "Reload Review", exact: true }).click();
+      await panel.getByRole("button", { name: "Complete Project", exact: true }).waitFor();
+      assert.equal(mutations, 0, "Permission checks do not modify assignments");
       for (const action of await actionTable.getByRole("button").all()) {
         const sizing = await action.evaluate(element => {
           const style = getComputedStyle(element);

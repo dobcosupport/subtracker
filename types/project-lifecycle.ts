@@ -20,6 +20,7 @@ export interface ProjectLifecycleReview {
   project: Project & { completed_at: string | null; completed_by: string | null };
   token: string;
   canManage: boolean;
+  canEditAssignments: boolean;
   assignments: LifecycleAssignment[];
   counts: Record<string, number>;
   contacts: { id: string; contractor_id: number; contact_name: string; title_or_role: string | null; is_active: boolean }[];

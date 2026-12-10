@@ -98,7 +98,7 @@ export default function ProjectLifecyclePanel({ projectId, requestedAction, onCh
             {!row.active ? <p className="mt-1 text-xs text-slate-500">By {review.events.find(event => event.assignment_id === row.id && event.action === "Assignment Ended")?.actor_name ??
               (row.end_reason === "Project Completed" ? review.events.find(event => event.action === "Project Completed")?.actor_name : null) ?? row.ended_by ?? "not recorded"}</p> : null}</td>
           <td className="p-3">{row.active ? operationalProject ? "Active assignment" : "Historical (project not current)" : row.end_reason ?? "Ended by source reconciliation / legacy removal"}</td>
-          <td className="p-3">{review.canManage && currentProject && row.active ? <div className="flex flex-wrap gap-1">
+          <td className="p-3">{review.canEditAssignments && currentProject && row.active ? <div className="flex flex-wrap gap-1">
             <button className={button} disabled={busy} onClick={() => begin({ action: "end", assignment: row })}>Mark Work Complete</button>
             {(["PROCORE", "MYCOI"] as const).filter(source => row.ownership_sources.includes(source) && !row.detached_designations[source]).map(source =>
               <button key={source} className={button} disabled={busy} onClick={() => begin({ action: "detach", assignment: row, source })}>Detach {sourceName(source)}</button>)}
@@ -142,12 +142,12 @@ export default function ProjectLifecyclePanel({ projectId, requestedAction, onCh
               <p className="text-sm">Only the current visible designation will be detached. The assignment remains Active. Original source, ownership and import history remain intact. Later imports cannot silently restore this badge on this assignment period.</p>}
           </>}
           {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
-          {!review.canManage || !(confirm.action === "cancel" ? operationalProject : currentProject) ? <p className="text-sm text-amber-800">An administrator with Project Edit permission and an eligible current project are required.</p> : null}
+          {!(projectAction ? review.canManage : review.canEditAssignments) || !(confirm.action === "cancel" ? operationalProject : currentProject) ? <p className="text-sm text-amber-800">{projectAction ? "An administrator with Project Edit permission" : "Project Edit permission"} and an eligible current project are required.</p> : null}
           {!projectAction ? <label className="flex gap-2 text-sm"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} disabled={busy} />I confirm this exact change. All history will be preserved.</label> : null}
           <div className="flex gap-3">
             <button className={button} disabled={busy} onClick={() => { setConfirm(null); setAcknowledged(false); }}>Cancel</button>
             {!projectAction || error ? <button className={button} disabled={busy} onClick={() => void refresh()}>Reload Review</button> : null}
-            <button className={`${button} !bg-[#0864ff] !text-white`} disabled={busy || (!projectAction && !acknowledged) || !review.canManage || !(confirm.action === "cancel" ? operationalProject : currentProject)} onClick={() => void execute()}>{busy ? "Saving..." : confirm.action === "complete" ? "Complete Project" : confirm.action === "cancel" ? "Cancel Project" : "Confirm Change"}</button>
+            <button className={`${button} !bg-[#0864ff] !text-white`} disabled={busy || (!projectAction && !acknowledged) || !(projectAction ? review.canManage : review.canEditAssignments) || !(confirm.action === "cancel" ? operationalProject : currentProject)} onClick={() => void execute()}>{busy ? "Saving..." : confirm.action === "complete" ? "Complete Project" : confirm.action === "cancel" ? "Cancel Project" : "Confirm Change"}</button>
           </div>
         </div>
       </div> : null}

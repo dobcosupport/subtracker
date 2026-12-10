@@ -74,6 +74,12 @@ separately approved workflow; old assignment periods must not be reactivated.
 - Cancel Project accepts Active, Pending or On Hold.
 - Both require an active system administrator or Administrator with Project
   View/Edit permission and the current authoritative review token.
+- Mark Work Complete and Detach Procore/myCOI require an active employee with
+  Project View/Edit permission, regardless of role name. They retain the same
+  active-project, active-assignment, source, confirmation and stale-review
+  safeguards. The permission change requires the pending
+  [20261225_project_relationship_edit_permissions.sql](../supabase/20261225_project_relationship_edit_permissions.sql)
+  migration; it has not been applied to production.
 - Each uses the existing ownership advisory lock and a project row lock. Stale
   reviews return a conflict, without automatic retries.
 - The private shared assignment-ending function clears effective ownership,

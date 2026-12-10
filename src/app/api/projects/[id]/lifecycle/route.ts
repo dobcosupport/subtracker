@@ -19,23 +19,21 @@ export async function GET(request: Request, context: Context) {
     const { data, error } = await admin.rpc("project_lifecycle_review", { p_project: await projectId(context) });
     if (error) throw rpcError(error);
     if (!data) throw new AdminApiError("Project not found.", 404);
-    let canManage = profile.system_administrator;
-    if (!canManage && profile.role === "Administrator") {
+    let canEditAssignments = profile.system_administrator;
+    if (!canEditAssignments) {
       const { data: permission, error: permissionError } = await admin.from("role_permissions")
         .select("can_edit").eq("role", profile.role).eq("module", "projects").maybeSingle();
       if (permissionError) throw rpcError(permissionError);
-      canManage = permission?.can_edit === true;
+      canEditAssignments = permission?.can_edit === true;
     }
-    return Response.json({ ...data, canManage }, { headers: { "Cache-Control": "no-store" } });
+    const canManage = canEditAssignments && (profile.system_administrator || profile.role === "Administrator");
+    return Response.json({ ...data, canManage, canEditAssignments }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return jsonError(error); }
 }
 
 export async function POST(request: Request, context: Context) {
   try {
     const { admin, profile, actor } = await requireModulePermission(request, "projects", "edit");
-    if (!profile.system_administrator && profile.role !== "Administrator") {
-      throw new AdminApiError("Administrator permission required.", 403);
-    }
     const body: unknown = await request.json().catch(() => { throw new AdminApiError("Invalid JSON.", 400); });
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new AdminApiError("Invalid action.", 400);
     const input = body as Record<string, unknown>;
@@ -49,11 +47,14 @@ export async function POST(request: Request, context: Context) {
         (input.action === "detach" && !["PROCORE", "MYCOI"].includes(String(input.source)))) {
       throw new AdminApiError("Invalid lifecycle action. Reload the project review.", 400);
     }
+    if (["complete", "cancel"].includes(String(input.action)) && !profile.system_administrator && profile.role !== "Administrator") {
+      throw new AdminApiError("Administrator permission required.", 403);
+    }
     const { data, error } = await admin.rpc("project_lifecycle_action", {
       p_project: await projectId(context), p_actor: actor.id, p_token: input.token, p_action: input.action,
       p_assignment: input.assignment ?? null, p_reason: input.reason ?? null, p_source: input.source ?? null,
     });
     if (error) throw rpcError(error);
-    return Response.json({ ...data, canManage: true }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ ...data, canManage: profile.system_administrator || profile.role === "Administrator", canEditAssignments: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return jsonError(error); }
 }
