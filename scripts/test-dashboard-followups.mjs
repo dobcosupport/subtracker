@@ -127,6 +127,40 @@ test("COI is available as a follow-up association", () => {
   assert.equal(payload.compliance_record_id, null);
 });
 
+test("follow-up user directory requires view permission and exposes names without email", async () => {
+  const source = fs.readFileSync(path.join(root, "src", "app", "api", "followups", "users", "route.ts"), "utf8");
+  const loadedModule = { exports: {} };
+  let allowed = false;
+  let reads = 0;
+  const admin = { from(table) {
+    reads++;
+    const query = {
+      select() { return query; }, eq() { return query; }, order() { return query; }, range() { return query; },
+      then(resolve) { return resolve({ data: table === "role_permissions" ? [{ role: "Editor" }] : [
+        { auth_user_id: "user-1", name: "Active User", role: "Editor", status: "Active", system_administrator: false },
+        { auth_user_id: "user-2", name: "Inactive User", role: "Editor", status: "Inactive", system_administrator: false },
+      ], error: null }); },
+    };
+    return query;
+  } };
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+    { module: loadedModule, exports: loadedModule.exports, Response, require(name) {
+      assert.equal(name, "@/lib/server-admin");
+      return { requireModulePermission: async (_request, module, action) => {
+        assert.equal(module, "followups"); assert.equal(action, "view");
+        if (!allowed) throw new Error("denied");
+        return { admin };
+      }, jsonError: () => new Response(null, { status: 403 }) };
+    } });
+  assert.equal((await loadedModule.exports.GET(new Request("http://localhost"))).status, 403);
+  assert.equal(reads, 0);
+  allowed = true;
+  const response = await loadedModule.exports.GET(new Request("http://localhost"));
+  const result = await response.json();
+  assert.deepEqual(result.users, [{ id: "user-1", name: "Active User", eligible: true }, { id: "user-2", name: "Inactive User", eligible: false }]);
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+});
+
 test("mounted Dashboard queue, count, navigation, permissions, refresh and unchanged compliance cards", async () => {
   const webpack = require("next/dist/compiled/webpack/webpack").webpack;
   const { chromium } = createRequire(path.join(root, "worker", "nj-pwc", "package.json"))("playwright");
