@@ -4,7 +4,7 @@ ALTER TABLE public.contractor_followups
     ADD COLUMN insurance_policy_id INTEGER REFERENCES public.mycoi_policies(id) ON DELETE RESTRICT;
 
 CREATE FUNCTION public.validate_followup_insurance_policy()
-RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_temp AS $$
 BEGIN
     IF NEW.insurance_policy_id IS NULL THEN RETURN NEW; END IF;
     IF TG_OP = 'UPDATE' AND NEW.insurance_policy_id IS NOT DISTINCT FROM OLD.insurance_policy_id

@@ -215,7 +215,18 @@ const functionSql = (source, name) => {
           RAISE EXCEPTION 'Cross-contractor insurance link accepted';
         EXCEPTION WHEN check_violation THEN NULL; END;
       END $$;
+      ALTER TABLE mycoi_policies ENABLE ROW LEVEL SECURITY;
+      GRANT SELECT ON mycoi_policies TO authenticated;
+      CREATE POLICY visible_policies ON mycoi_policies FOR SELECT TO authenticated USING (id <> 501);
       BEGIN; SET LOCAL ROLE authenticated;
+      SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
+      DO $$ BEGIN
+        BEGIN
+          INSERT INTO contractor_followups(contractor_id,insurance_item_key,insurance_policy_id,followup_date,followup_method,subject)
+          VALUES(8,'workers_compensation',501,'2027-01-01','Other','Invisible policy');
+          RAISE EXCEPTION 'Invisible insurance policy link accepted';
+        EXCEPTION WHEN check_violation THEN NULL; END;
+      END $$;
     `);
     await assert.rejects(db.query("SELECT generate_expiration_followups('2027-01-30')"), /permission denied/);
     await db.exec("ROLLBACK");
