@@ -14,6 +14,7 @@ const require = createRequire(import.meta.url);
 const source = fs.readFileSync(path.join(root, "services", "followups.ts"), "utf8");
 const followup = (id, status = "Open", contractorId = 17, date = "2026-10-01") => ({
   id, status, contractor_id: contractorId, followup_date: date, followup_method: "Email",
+  compliance_record_id: 31, compliance_type_id: 4, insurance_item_key: null,
   subject: `Follow-up ${id}`, notes: `Notes ${id}`, created_at: "2026-10-01T12:00:00Z",
   contractor: { company_name: `Company ${contractorId}` },
 });
@@ -129,15 +130,18 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     const React = require(${JSON.stringify(require.resolve("react"))});
     const {createRoot} = require(${JSON.stringify(require.resolve("react-dom/client"))});
     const Home = require(${JSON.stringify(path.join(root, "src", "components", "LegacyDashboard.tsx"))}).default;
+    const Followups = require(${JSON.stringify(path.join(root, "src", "components", "DashboardFollowups.tsx"))}).default;
     const {SessionContext} = require(${JSON.stringify(path.join(root, "src", "components", "SessionContext.tsx"))});
     const allowed = new URLSearchParams(location.search).get("access") !== "denied";
     const projectsAllowed = new URLSearchParams(location.search).get("projects") === "allowed";
+    const page = new URLSearchParams(location.search).get("page") === "followups";
+    const edit = new URLSearchParams(location.search).get("edit") === "allowed";
     createRoot(document.getElementById("root")).render(React.createElement(SessionContext.Provider, {
       value: {system_administrator:false, permissions: [
-        {module:"contractors",can_view:true}, {module:"followups",can_view:allowed},
+        {module:"contractors",can_view:true}, {module:"followups",can_view:allowed,can_edit:edit},
         {module:"projects",can_view:projectsAllowed}
       ]}
-    }, React.createElement(Home)));
+    }, page ? React.createElement(Followups, {page:true}) : React.createElement(Home)));
   `);
   const supabase = file("supabase.js", `
     export const supabase = {from(table) {
@@ -146,6 +150,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
         select(columns){request.columns=columns;return query},
         in(field,values){request[field]=values;return query},
         eq(field,value){request[field]=value;return query},
+        update(value){request.update=value;return query},
         order(field,options){request.orders.push({field,...options});return query},
         range(start,end){request.start=start;request.end=end;return query},
         returns(){return query},
@@ -251,6 +256,11 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
       }
       assert.equal(query.table, "contractor_followups");
       reads++;
+      if (query.update) {
+        const row = rows.find((item) => item.id === query.id);
+        if (row) Object.assign(row, query.update);
+        return route.fulfill({ json: { data: row ? [row] : [], error: null, count: row ? 1 : 0 } });
+      }
       const data = rows.filter((row) => query.status.includes(row.status)).slice(query.start, query.end + 1);
       return route.fulfill({ json: failure ? { data: null, error: { message: "Synthetic denied read" } } : { data, error: null } });
     });
@@ -325,6 +335,25 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     projectFailure = true;
     await page.reload();
     await page.getByText("Unable to load active projects: Project read denied", { exact: true }).waitFor();
+    failure = false;
+    rows = [followup(1), followup(2, "Waiting Response")];
+    await page.goto(`${origin}/?page=followups`);
+    await page.getByText("Follow-up 1", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Edit", exact: true }).count(), 0, "view access alone does not permit editing");
+    await page.goto(`${origin}/?page=followups&edit=allowed`);
+    await page.getByText("Follow-up 1", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+    const editor = page.getByRole("dialog", { name: "Edit Follow-Up" });
+    await editor.getByLabel("Subject").fill("Updated subject");
+    await editor.getByLabel("Notes").fill("Updated notes");
+    await editor.getByLabel("Status").selectOption("Closed");
+    await editor.getByRole("button", { name: "Save Changes" }).click();
+    await page.getByText("Updated subject", { exact: true }).waitFor({ state: "hidden" });
+    assert.equal(rows[0].subject, "Updated subject");
+    assert.equal(rows[0].notes, "Updated notes");
+    assert.equal(rows[0].status, "Closed");
+    assert.equal(rows[0].compliance_record_id, 31, "existing compliance association is preserved");
+    assert.equal(rows[0].compliance_type_id, 4);
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

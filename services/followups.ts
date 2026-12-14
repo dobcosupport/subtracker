@@ -4,7 +4,7 @@ import type { FollowupEmailOrigin } from "@/lib/followup-email";
 import type { ContractorFollowup, FollowupMethod, FollowupStatus } from "@/types/database";
 
 export type DashboardFollowup = Pick<ContractorFollowup,
-  "id" | "contractor_id" | "followup_date" | "subject" | "notes" | "status" | "created_at" | "email_origin"
+  "id" | "contractor_id" | "followup_date" | "followup_method" | "compliance_record_id" | "compliance_type_id" | "insurance_item_key" | "subject" | "notes" | "status" | "created_at" | "email_origin"
 > & { contractor: { company_name: string } };
 
 async function withEmailOrigins<T extends { id: number }>(rows: T[]) {
@@ -31,7 +31,7 @@ export async function getOpenFollowups(): Promise<{
   for (let start = 0; ; start += 500) {
     const { data, error } = await supabase
       .from("contractor_followups")
-      .select("id,contractor_id,followup_date,subject,notes,status,created_at,contractor:contractors!inner(company_name)")
+      .select("id,contractor_id,followup_date,followup_method,compliance_record_id,compliance_type_id,insurance_item_key,subject,notes,status,created_at,contractor:contractors!inner(company_name)")
       .in("status", ["Open", "Waiting Response"])
       .order("followup_date", { ascending: true, nullsFirst: false })
       .order("created_at", { ascending: true })

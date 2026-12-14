@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import FollowupEmailSent from "@/components/FollowupEmailSent";
-import { useState, useSyncExternalStore } from "react";
-import type { DashboardFollowup } from "@/services/followups";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { followupMethods, followupStatuses, updateFollowup, type DashboardFollowup } from "@/services/followups";
+import type { FollowupMethod, FollowupStatus } from "@/types/database";
 import { localCalendarDate, matchesFollowupFilter, type FollowupQueueFilter } from "@/services/followup-queue";
 import Style3SummaryCards from "./Style3SummaryCards";
 import shared from "./style3.module.css";
@@ -26,24 +27,55 @@ const cards: readonly { key: FollowupQueueFilter; label: string; note: string; i
   { key: "upcoming", label: "Upcoming", note: "After today", icon: "Calendar" },
 ];
 
-export default function Style3FollowupsQueue({ followups, loading, error, reload }: {
+export default function Style3FollowupsQueue({ followups, loading, error, reload, canEdit }: {
   followups: DashboardFollowup[];
   loading: boolean;
   error: string | null;
   reload: () => void;
+  canEdit: boolean;
 }) {
   const [filter, setFilter] = useState<FollowupQueueFilter>("open");
+  const [editing, setEditing] = useState<DashboardFollowup | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const editingId = editing?.id;
+  useEffect(() => {
+    if (editingId === undefined) return;
+    const element = dialog.current;
+    element?.showModal();
+    return () => { element?.close(); };
+  }, [editingId]);
   const today = useSyncExternalStore(subscribeDate, currentDate, serverDate);
   const unavailable = loading || error !== null || !today;
   const items = cards.map(item => ({ ...item, value: followups.filter(row => matchesFollowupFilter(row, item.key, today)).length }));
   const rows = followups.filter(row => matchesFollowupFilter(row, filter, today));
   const undated = followups.filter(row => !row.followup_date).length;
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editing || !canEdit || saving) return;
+    if (!editing.subject.trim()) { setSaveError("Subject is required."); return; }
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const { error: updateError } = await updateFollowup(editing.id, {
+        followup_date: editing.followup_date, followup_method: editing.followup_method,
+        compliance_record_id: editing.compliance_record_id, compliance_type_id: editing.compliance_type_id,
+        insurance_item_key: editing.insurance_item_key, subject: editing.subject.trim(),
+        notes: editing.notes?.trim() || null, status: editing.status,
+      });
+      if (updateError) throw new Error(updateError.message);
+      setEditing(null);
+      reload();
+    } catch (reason) { setSaveError(reason instanceof Error ? reason.message : "Unable to save follow-up."); }
+    finally { setSaving(false); }
+  };
   return <>
     <Style3SummaryCards label="Follow-up overview" items={items} selected={filter} onSelect={setFilter} unavailable={unavailable} />
     <section className={shared.surface} aria-labelledby="followups-queue-heading">
       <div className={styles.directoryHeader}><div>
         <h2 id="followups-queue-heading" className={shared.heading}>Open Follow-Ups</h2>
-        <p className={shared.description}>Open and Waiting Response items, oldest follow-up date first. Manage items on the company card.</p>
+        <p className={shared.description}>Open and Waiting Response items, oldest follow-up date first.</p>
       </div><button type="button" className={styles.compactButton} disabled={loading} onClick={reload}>Refresh Follow-Ups</button></div>
       <div className={styles.filterBar}><span aria-live="polite">{filterLabels[filter]}{!unavailable ? ` \u00b7 ${rows.length.toLocaleString()} items` : ""}</span>
         {filter !== "open" ? <button type="button" className={styles.compactButton} onClick={() => setFilter("open")}>Show all open</button> : null}
@@ -63,11 +95,24 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
           </td><td className={styles.nowrap}>{row.followup_date || "No date"}</td>
             <td><FollowupEmailSent origin={row.email_origin} /></td>
             <td><span className={`${shared.badge} ${row.status === "Waiting Response" ? shared.yellow : shared.blue}`}>{row.status}</span></td>
-            <td><Link prefetch={false} href={`/contractors/${row.contractor_id}`} className={styles.compactButton}>Open Company</Link></td>
+            <td><div className="flex flex-wrap gap-2">{canEdit ? <button type="button" className={styles.compactButton} onClick={() => { setSaveError(null); setEditing(row); }}>Edit</button> : null}<Link prefetch={false} href={`/contractors/${row.contractor_id}`} className={styles.compactButton}>Open Company</Link></div></td>
           </tr>)}</tbody>
         </table></div>}
       {!unavailable ? <footer className={styles.queueFooter}><span>{undated ? `${undated} undated items remain in Open.` : "Dates use your local calendar day."}</span>
-        <span>Update status, dates and details on the company card.</span></footer> : null}
+      </footer> : null}
     </section>
+    {editing ? <dialog ref={dialog} aria-labelledby="followup-edit-title" onCancel={(event) => { if (saving) event.preventDefault(); else setEditing(null); }} className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-lg border border-slate-200 p-0 shadow-xl backdrop:bg-slate-900/40">
+      <form onSubmit={save} className="space-y-4 p-5">
+        <h2 id="followup-edit-title" className={shared.heading}>Edit Follow-Up</h2>
+        <p className={shared.description}>{editing.contractor.company_name}</p>
+        {saveError ? <p role="alert" className={shared.error}>{saveError}</p> : null}
+        <label className="block text-sm">Subject<input className={`${shared.input} mt-1 w-full`} required maxLength={200} value={editing.subject} onChange={(event) => setEditing({ ...editing, subject: event.target.value })} /></label>
+        <label className="block text-sm">Follow-Up Date<input className={`${shared.input} mt-1 w-full`} required type="date" value={editing.followup_date} onChange={(event) => setEditing({ ...editing, followup_date: event.target.value })} /></label>
+        <label className="block text-sm">Method<select className={`${shared.input} mt-1 w-full`} value={editing.followup_method} onChange={(event) => setEditing({ ...editing, followup_method: event.target.value as FollowupMethod })}>{followupMethods.map(method => <option key={method}>{method}</option>)}</select></label>
+        <label className="block text-sm">Status<select className={`${shared.input} mt-1 w-full`} value={editing.status} onChange={(event) => setEditing({ ...editing, status: event.target.value as FollowupStatus })}>{followupStatuses.map(status => <option key={status}>{status}</option>)}</select></label>
+        <label className="block text-sm">Notes<textarea className={`${shared.input} mt-1 w-full`} rows={4} value={editing.notes ?? ""} onChange={(event) => setEditing({ ...editing, notes: event.target.value })} /></label>
+        <div className="flex justify-end gap-2"><button className={styles.compactButton} type="button" disabled={saving} onClick={() => setEditing(null)}>Cancel</button><button className={styles.compactButton} type="submit" disabled={saving}>{saving ? "Saving..." : "Save Changes"}</button></div>
+      </form>
+    </dialog> : null}
   </>;
 }
