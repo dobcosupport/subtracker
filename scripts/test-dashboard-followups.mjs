@@ -15,11 +15,12 @@ const source = fs.readFileSync(path.join(root, "services", "followups.ts"), "utf
 const followup = (id, status = "Open", contractorId = 17, date = "2026-10-01") => ({
   id, status, contractor_id: contractorId, followup_date: date, followup_method: "Email",
   compliance_record_id: 31, compliance_type_id: 4, insurance_item_key: null,
+  priority: "Normal", created_by: "user-1", assigned_to: null,
   subject: `Follow-up ${id}`, notes: `Notes ${id}`, created_at: "2026-10-01T12:00:00Z",
   contractor: { company_name: `Company ${contractorId}` },
 });
 
-function serviceFixture(initial) {
+function serviceFixture(initial, metadataMissing = false) {
   const rows = structuredClone(initial);
   const calls = [];
   let failAt = null;
@@ -34,6 +35,7 @@ function serviceFixture(initial) {
     insert(value) { this.inserted = value; return this; }
     update(value) { this.updated = value; return this; }
     then(resolve, reject) {
+      if (metadataMissing && this.columns?.includes("priority,")) return Promise.resolve({ data: null, error: { code: "42703", message: "column priority does not exist" } }).then(resolve, reject);
       if (this.start === failAt) return Promise.resolve({ data: null, error: { message: "Synthetic read failure" } }).then(resolve, reject);
       if (this.inserted) rows.push({ id: 10000, created_at: "2026-10-01",
         ...Object.fromEntries(Object.entries(this.inserted).filter(([, value]) => value !== undefined)) });
@@ -115,6 +117,16 @@ test("failed pages expose an error rather than a partial or success-shaped empty
   const result = await fixture.service.getOpenFollowups();
   assert.equal(result.data, null);
   assert.equal(result.error.message, "Synthetic read failure");
+});
+
+test("dashboard reads remain available before the identity migration", async () => {
+  const fixture = serviceFixture([followup(1)], true);
+  const result = await fixture.service.getAllDashboardFollowups();
+  assert.equal(result.error, null);
+  assert.equal(result.identityAvailable, false);
+  assert.equal(result.data[0].id, 1);
+  assert.equal(fixture.calls.length, 2);
+  assert.doesNotMatch(fixture.calls[1].columns, /priority,/);
 });
 
 test("COI is available as a follow-up association", () => {
@@ -225,9 +237,9 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
   }],error:null});`);
   const link = file("link.js", `const React=require(${JSON.stringify(require.resolve("react"))});module.exports=({href,children,...props})=>React.createElement("a",{href,...props},children);`);
   const dynamic = file("dynamic.js", "module.exports=()=>()=>null;");
-  const emailOrigins = file("email-origins.js", `export const readJson = async url => ({
-    origins:Object.fromEntries(new URL(url,location.origin).searchParams.get("ids").split(",").map(id=>[id,null]))
-  });`);
+  const emailOrigins = file("email-origins.js", `export const readJson = async url => url === "/api/followups/users"
+    ? {users:[{id:"user-1",name:"Example User",eligible:true}]}
+    : {origins:Object.fromEntries(new URL(url,location.origin).searchParams.get("ids").split(",").map(id=>[id,null]))};`);
   const compliance = file("compliance.js", `
     export const getComplianceTypes = async () => ({data:[{id:4,compliance_name:"NJ PWC",active:true}],error:null});
     export const getComplianceHistoryForContractor = async id => ({data:[{id:31,contractor_id:id,compliance_type_id:4,compliance_name:"NJ PWC",registration_number:"123",active:true,is_current:true,expiration_date:null}],error:null});
@@ -409,12 +421,18 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     assert.equal(await editor.getByLabel("Specific Compliance Record (Optional)").inputValue(), "31");
     await editor.getByLabel("Subject").fill("Updated subject");
     await editor.getByLabel("Notes").fill("Updated notes");
+    await editor.getByLabel("Priority").selectOption("High");
+    await editor.getByRole("option", { name: "Example User" }).waitFor({ state: "attached" });
+    await editor.getByLabel("Assigned To").selectOption("user-1");
     await editor.getByLabel("Status").selectOption("Closed");
     await editor.getByRole("button", { name: "Save Changes" }).click();
     await page.getByText("Updated subject", { exact: true }).waitFor({ state: "hidden" });
     assert.equal(rows[0].subject, "Updated subject");
     assert.equal(rows[0].notes, "Updated notes");
     assert.equal(rows[0].status, "Closed");
+    assert.equal(rows[0].priority, "High");
+    assert.equal(rows[0].assigned_to, "user-1");
+    assert.equal(rows[0].created_by, "user-1");
     assert.equal(rows[0].compliance_record_id, 31, "existing compliance association is preserved");
     assert.equal(rows[0].compliance_type_id, 4);
     await page.getByRole("button", { name: "Show completed" }).click();

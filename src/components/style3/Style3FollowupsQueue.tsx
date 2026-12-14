@@ -6,7 +6,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createFollowup, followupMethods, followupStatuses, searchFollowupContractors, updateFollowup, type DashboardFollowup } from "@/services/followups";
 import { getComplianceHistoryForContractor, getComplianceTypes } from "@/services/compliance";
 import { followupRecordLabel, insuranceRelatedItems } from "@/lib/followup-related-item";
-import type { ComplianceHistoryRecord, ComplianceType, FollowupMethod, FollowupStatus } from "@/types/database";
+import { readJson } from "@/lib/communication-compose-client";
+import type { ComplianceHistoryRecord, ComplianceType, FollowupMethod, FollowupPriority, FollowupStatus } from "@/types/database";
 import { localCalendarDate, matchesFollowupFilter, type FollowupQueueFilter } from "@/services/followup-queue";
 import Style3SummaryCards from "./Style3SummaryCards";
 import shared from "./style3.module.css";
@@ -29,13 +30,14 @@ const cards: readonly { key: FollowupQueueFilter; label: string; note: string; i
   { key: "upcoming", label: "Upcoming", note: "After today", icon: "Calendar" },
 ];
 
-export default function Style3FollowupsQueue({ followups, loading, error, reload, canAdd, canEdit }: {
+export default function Style3FollowupsQueue({ followups, loading, error, reload, canAdd, canEdit, identityAvailable }: {
   followups: DashboardFollowup[];
   loading: boolean;
   error: string | null;
   reload: () => void;
   canAdd: boolean;
   canEdit: boolean;
+  identityAvailable: boolean;
 }) {
   const [filter, setFilter] = useState<FollowupQueueFilter>("open");
   const [showClosed, setShowClosed] = useState(false);
@@ -49,9 +51,22 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   const [relatedRecords, setRelatedRecords] = useState<ComplianceHistoryRecord[]>([]);
   const [relatedError, setRelatedError] = useState<string | null>(null);
   const [relatedLoadedFor, setRelatedLoadedFor] = useState<number | null>(null);
+  const [users, setUsers] = useState<{ id: string; name: string; eligible: boolean }[]>([]);
+  const [usersError, setUsersError] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const editingId = editing?.id;
   const contractorId = editing?.contractor_id;
+  useEffect(() => {
+    if (!identityAvailable) return;
+    let active = true;
+    void readJson<{ users: { id: string; name: string; eligible: boolean }[] }>("/api/followups/users")
+      .then(result => {
+        if (!Array.isArray(result.users)) throw new Error("Invalid Follow-Up user directory.");
+        if (active) { setUsers(result.users); setUsersError(null); }
+      })
+      .catch(() => { if (active) setUsersError("Unable to load Follow-Up users."); });
+    return () => { active = false; };
+  }, [identityAvailable]);
   useEffect(() => {
     if (editingId === undefined) return;
     const element = dialog.current;
@@ -103,6 +118,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
         compliance_record_id: editing.compliance_record_id, compliance_type_id: editing.compliance_type_id,
         insurance_item_key: editing.insurance_item_key, subject: editing.subject.trim(),
         notes: editing.notes?.trim() || null, status: editing.status,
+        ...(identityAvailable ? { priority: editing.priority ?? "Normal" as const, assigned_to: editing.assigned_to ?? null } : {}),
       };
       const { error: updateError } = editing.id === 0
         ? await createFollowup({ contractor_id: editing.contractor_id, ...payload })
@@ -121,12 +137,13 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
         <p className={shared.description}>{showClosed ? "Resolved and closed items." : "Open and Waiting Response items, oldest follow-up date first."}</p>
       </div><div className="flex flex-wrap gap-2">{canAdd ? <button type="button" className={styles.compactButton} onClick={() => {
         setSaveError(null); setSearchError(null); setContractorSearch(""); setContractors([]);
-        setEditing({ id: 0, contractor_id: 0, contractor: { company_name: "" }, followup_date: localCalendarDate(), followup_method: "Email", compliance_record_id: null, compliance_type_id: null, insurance_item_key: null, subject: "", notes: null, status: "Open", created_at: "" });
+        setEditing({ id: 0, contractor_id: 0, contractor: { company_name: "" }, followup_date: localCalendarDate(), followup_method: "Email", compliance_record_id: null, compliance_type_id: null, insurance_item_key: null, subject: "", notes: null, status: "Open", created_at: "", ...(identityAvailable ? { priority: "Normal", assigned_to: null } : {}) });
       }}>Add Follow-Up</button> : null}<button type="button" className={styles.compactButton} disabled={loading} onClick={reload}>Refresh Follow-Ups</button></div></div>
       <div className={styles.filterBar}><span aria-live="polite">{showClosed ? "Completed follow-ups" : filterLabels[filter]}{!unavailable ? ` \u00b7 ${rows.length.toLocaleString()} items` : ""}</span>
         <button type="button" className={styles.compactButton} onClick={() => { setShowClosed(!showClosed); setFilter("open"); }}>{showClosed ? "Show open" : "Show completed"}</button>
         {!showClosed && filter !== "open" ? <button type="button" className={styles.compactButton} onClick={() => setFilter("open")}>Show all open</button> : null}
       </div>
+      {!loading && !error && !identityAvailable ? <p className={shared.description}>Priority and assignment are unavailable until the Follow-Up identity migration is applied.</p> : null}
       {error ? <p role="alert" className={`${shared.empty} ${shared.error}`}>{error}</p>
         : loading ? <p role="status" className={shared.empty}>Loading open follow-ups...</p>
         : !rows.length ? <p className={shared.empty}>{showClosed ? "No completed follow-ups." : filter === "open" ? "No open follow-ups." : "No follow-ups in this view."}</p>
@@ -139,6 +156,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
             {row.notes ? row.notes.length > 180 || row.notes.split("\n").length > 3
               ? <details className={styles.details}><summary>View follow-up details</summary><p className={styles.notes}>{row.notes}</p></details>
               : <p className={styles.notes}>{row.notes}</p> : null}
+            {identityAvailable ? <p className={styles.notes}>Priority: {row.priority ?? "Unknown"} | Created By: {users.find(user => user.id === row.created_by)?.name ?? "Unknown"} | Assigned To: {row.assigned_to ? users.find(user => user.id === row.assigned_to)?.name ?? "Unavailable user" : "Unassigned"}</p> : null}
           </td><td className={styles.nowrap}>{row.followup_date || "No date"}</td>
             <td><FollowupEmailSent origin={row.email_origin} /></td>
             <td><span className={`${shared.badge} ${row.status === "Waiting Response" ? shared.yellow : shared.blue}`}>{row.status}</span></td>
@@ -161,6 +179,14 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
         <label className="block text-sm">Follow-Up Date<input className={`${shared.input} mt-1 w-full`} required type="date" value={editing.followup_date} onChange={(event) => setEditing({ ...editing, followup_date: event.target.value })} /></label>
         <label className="block text-sm">Method<select className={`${shared.input} mt-1 w-full`} value={editing.followup_method} onChange={(event) => setEditing({ ...editing, followup_method: event.target.value as FollowupMethod })}>{followupMethods.map(method => <option key={method}>{method}</option>)}</select></label>
         <label className="block text-sm">Status<select className={`${shared.input} mt-1 w-full`} value={editing.status} onChange={(event) => setEditing({ ...editing, status: event.target.value as FollowupStatus })}>{followupStatuses.map(status => <option key={status}>{status}</option>)}</select></label>
+        {identityAvailable ? <>
+          <label className="block text-sm">Priority<select className={`${shared.input} mt-1 w-full`} value={editing.priority ?? "Normal"} onChange={(event) => setEditing({ ...editing, priority: event.target.value as FollowupPriority })}>{["Low", "Normal", "High", "Urgent"].map(priority => <option key={priority}>{priority}</option>)}</select></label>
+          <label className="block text-sm">Assigned To<select aria-label="Assigned To" className={`${shared.input} mt-1 w-full`} disabled={Boolean(usersError)} value={editing.assigned_to ?? ""} onChange={(event) => setEditing({ ...editing, assigned_to: event.target.value || null })}><option value="">Unassigned</option>
+            {editing.assigned_to && !users.some(user => user.id === editing.assigned_to && user.eligible) ? <option value={editing.assigned_to}>Previously assigned user (unavailable)</option> : null}
+            {users.filter(user => user.eligible).map(user => <option key={user.id} value={user.id}>{user.name}</option>)}
+          </select></label>
+          {usersError ? <p role="alert" className={shared.error}>{usersError}</p> : null}
+        </> : null}
         {editing.contractor_id ? <>
           <label className="block text-sm">Related Item<select aria-label="Related Item" className={`${shared.input} mt-1 w-full`} disabled={relatedLoadedFor !== contractorId || Boolean(relatedError)} value={relatedValue} onChange={(event) => {
             const value = event.target.value;

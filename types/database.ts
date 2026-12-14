@@ -264,6 +264,7 @@ export interface ActivityLog {
 
 export type FollowupMethod = "Email" | "Phone" | "Meeting" | "Text" | "Other";
 export type FollowupStatus = "Open" | "Waiting Response" | "Resolved" | "Closed";
+export type FollowupPriority = "Low" | "Normal" | "High" | "Urgent";
 
 export interface ContractorFollowup {
   id: number;
@@ -278,6 +279,9 @@ export interface ContractorFollowup {
   subject: string;
   notes: string | null;
   status: FollowupStatus;
+  priority?: FollowupPriority;
+  created_by?: string | null;
+  assigned_to?: string | null;
   created_at: string;
   updated_at: string;
 }
