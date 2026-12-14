@@ -3,7 +3,7 @@
 import Link from "next/link";
 import FollowupEmailSent from "@/components/FollowupEmailSent";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { followupMethods, followupStatuses, updateFollowup, type DashboardFollowup } from "@/services/followups";
+import { createFollowup, followupMethods, followupStatuses, searchFollowupContractors, updateFollowup, type DashboardFollowup } from "@/services/followups";
 import type { FollowupMethod, FollowupStatus } from "@/types/database";
 import { localCalendarDate, matchesFollowupFilter, type FollowupQueueFilter } from "@/services/followup-queue";
 import Style3SummaryCards from "./Style3SummaryCards";
@@ -27,11 +27,12 @@ const cards: readonly { key: FollowupQueueFilter; label: string; note: string; i
   { key: "upcoming", label: "Upcoming", note: "After today", icon: "Calendar" },
 ];
 
-export default function Style3FollowupsQueue({ followups, loading, error, reload, canEdit }: {
+export default function Style3FollowupsQueue({ followups, loading, error, reload, canAdd, canEdit }: {
   followups: DashboardFollowup[];
   loading: boolean;
   error: string | null;
   reload: () => void;
+  canAdd: boolean;
   canEdit: boolean;
 }) {
   const [filter, setFilter] = useState<FollowupQueueFilter>("open");
@@ -39,6 +40,9 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   const [editing, setEditing] = useState<DashboardFollowup | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [contractorSearch, setContractorSearch] = useState("");
+  const [contractors, setContractors] = useState<{ id: number; company_name: string }[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const editingId = editing?.id;
   useEffect(() => {
@@ -47,6 +51,18 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
     element?.showModal();
     return () => { element?.close(); };
   }, [editingId]);
+  useEffect(() => {
+    if (editingId !== 0) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void searchFollowupContractors(contractorSearch).then((result) => {
+        if (!active) return;
+        setContractors(result.data ?? []);
+        setSearchError(result.error?.message ?? null);
+      }).catch(() => { if (active) setSearchError("Unable to search contractors."); });
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [contractorSearch, editingId]);
   const today = useSyncExternalStore(subscribeDate, currentDate, serverDate);
   const unavailable = loading || error !== null || !today;
   const items = cards.map(item => ({ ...item, value: followups.filter(row => matchesFollowupFilter(row, item.key, today)).length }));
@@ -54,17 +70,21 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   const undated = followups.filter(row => matchesFollowupFilter(row, "open", today) && !row.followup_date).length;
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!editing || !canEdit || saving) return;
+    if (!editing || (editing.id === 0 ? !canAdd : !canEdit) || saving) return;
     if (!editing.subject.trim()) { setSaveError("Subject is required."); return; }
+    if (!editing.contractor_id) { setSaveError("Select a contractor."); return; }
     setSaving(true);
     setSaveError(null);
     try {
-      const { error: updateError } = await updateFollowup(editing.id, {
+      const payload = {
         followup_date: editing.followup_date, followup_method: editing.followup_method,
         compliance_record_id: editing.compliance_record_id, compliance_type_id: editing.compliance_type_id,
         insurance_item_key: editing.insurance_item_key, subject: editing.subject.trim(),
         notes: editing.notes?.trim() || null, status: editing.status,
-      });
+      };
+      const { error: updateError } = editing.id === 0
+        ? await createFollowup({ contractor_id: editing.contractor_id, ...payload })
+        : await updateFollowup(editing.id, payload);
       if (updateError) throw new Error(updateError.message);
       setEditing(null);
       reload();
@@ -77,7 +97,10 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
       <div className={styles.directoryHeader}><div>
         <h2 id="followups-queue-heading" className={shared.heading}>{showClosed ? "Completed Follow-Ups" : "Open Follow-Ups"}</h2>
         <p className={shared.description}>{showClosed ? "Resolved and closed items." : "Open and Waiting Response items, oldest follow-up date first."}</p>
-      </div><button type="button" className={styles.compactButton} disabled={loading} onClick={reload}>Refresh Follow-Ups</button></div>
+      </div><div className="flex flex-wrap gap-2">{canAdd ? <button type="button" className={styles.compactButton} onClick={() => {
+        setSaveError(null); setSearchError(null); setContractorSearch(""); setContractors([]);
+        setEditing({ id: 0, contractor_id: 0, contractor: { company_name: "" }, followup_date: localCalendarDate(), followup_method: "Email", compliance_record_id: null, compliance_type_id: null, insurance_item_key: null, subject: "", notes: null, status: "Open", created_at: "" });
+      }}>Add Follow-Up</button> : null}<button type="button" className={styles.compactButton} disabled={loading} onClick={reload}>Refresh Follow-Ups</button></div></div>
       <div className={styles.filterBar}><span aria-live="polite">{showClosed ? "Completed follow-ups" : filterLabels[filter]}{!unavailable ? ` \u00b7 ${rows.length.toLocaleString()} items` : ""}</span>
         <button type="button" className={styles.compactButton} onClick={() => { setShowClosed(!showClosed); setFilter("open"); }}>{showClosed ? "Show open" : "Show completed"}</button>
         {!showClosed && filter !== "open" ? <button type="button" className={styles.compactButton} onClick={() => setFilter("open")}>Show all open</button> : null}
@@ -105,15 +128,19 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
     </section>
     {editing ? <dialog ref={dialog} aria-labelledby="followup-edit-title" onCancel={(event) => { if (saving) event.preventDefault(); else setEditing(null); }} className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-lg border border-slate-200 p-0 shadow-xl backdrop:bg-slate-900/40">
       <form onSubmit={save} className="space-y-4 p-5">
-        <h2 id="followup-edit-title" className={shared.heading}>Edit Follow-Up</h2>
-        <p className={shared.description}>{editing.contractor.company_name}</p>
+        <h2 id="followup-edit-title" className={shared.heading}>{editing.id === 0 ? "Add Follow-Up" : "Edit Follow-Up"}</h2>
+        {editing.id === 0 ? <>
+          <label className="block text-sm">Search contractors<input className={`${shared.input} mt-1 w-full`} value={contractorSearch} onChange={(event) => { setContractorSearch(event.target.value); setEditing({ ...editing, contractor_id: 0, contractor: { company_name: "" } }); }} /></label>
+          <label className="block text-sm">Contractor<select aria-label="Contractor" className={`${shared.input} mt-1 w-full`} required value={editing.contractor_id || ""} onChange={(event) => { const selected = contractors.find(item => item.id === Number(event.target.value)); setEditing({ ...editing, contractor_id: selected?.id ?? 0, contractor: { company_name: selected?.company_name ?? "" } }); }}><option value="">Select a contractor</option>{contractors.map(item => <option key={item.id} value={item.id}>{item.company_name}</option>)}</select></label>
+          {searchError ? <p role="alert" className={shared.error}>{searchError}</p> : null}
+        </> : <p className={shared.description}>{editing.contractor.company_name}</p>}
         {saveError ? <p role="alert" className={shared.error}>{saveError}</p> : null}
         <label className="block text-sm">Subject<input className={`${shared.input} mt-1 w-full`} required maxLength={200} value={editing.subject} onChange={(event) => setEditing({ ...editing, subject: event.target.value })} /></label>
         <label className="block text-sm">Follow-Up Date<input className={`${shared.input} mt-1 w-full`} required type="date" value={editing.followup_date} onChange={(event) => setEditing({ ...editing, followup_date: event.target.value })} /></label>
         <label className="block text-sm">Method<select className={`${shared.input} mt-1 w-full`} value={editing.followup_method} onChange={(event) => setEditing({ ...editing, followup_method: event.target.value as FollowupMethod })}>{followupMethods.map(method => <option key={method}>{method}</option>)}</select></label>
         <label className="block text-sm">Status<select className={`${shared.input} mt-1 w-full`} value={editing.status} onChange={(event) => setEditing({ ...editing, status: event.target.value as FollowupStatus })}>{followupStatuses.map(status => <option key={status}>{status}</option>)}</select></label>
         <label className="block text-sm">Notes<textarea className={`${shared.input} mt-1 w-full`} rows={4} value={editing.notes ?? ""} onChange={(event) => setEditing({ ...editing, notes: event.target.value })} /></label>
-        <div className="flex justify-end gap-2"><button className={styles.compactButton} type="button" disabled={saving} onClick={() => setEditing(null)}>Cancel</button><button className={styles.compactButton} type="submit" disabled={saving}>{saving ? "Saving..." : "Save Changes"}</button></div>
+        <div className="flex justify-end gap-2"><button className={styles.compactButton} type="button" disabled={saving} onClick={() => setEditing(null)}>Cancel</button><button className={styles.compactButton} type="submit" disabled={saving}>{saving ? "Saving..." : editing.id === 0 ? "Create Follow-Up" : "Save Changes"}</button></div>
       </form>
     </dialog> : null}
   </>;

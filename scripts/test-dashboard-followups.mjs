@@ -136,9 +136,10 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     const projectsAllowed = new URLSearchParams(location.search).get("projects") === "allowed";
     const page = new URLSearchParams(location.search).get("page") === "followups";
     const edit = new URLSearchParams(location.search).get("edit") === "allowed";
+    const add = new URLSearchParams(location.search).get("add") === "allowed";
     createRoot(document.getElementById("root")).render(React.createElement(SessionContext.Provider, {
       value: {system_administrator:false, permissions: [
-        {module:"contractors",can_view:true}, {module:"followups",can_view:allowed,can_edit:edit},
+        {module:"contractors",can_view:true}, {module:"followups",can_view:allowed,can_edit:edit,can_add:add},
         {module:"projects",can_view:projectsAllowed}
       ]}
     }, page ? React.createElement(Followups, {page:true}) : React.createElement(Home)));
@@ -150,6 +151,10 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
         select(columns){request.columns=columns;return query},
         in(field,values){request[field]=values;return query},
         eq(field,value){request[field]=value;return query},
+        is(field,value){request[field]=value;return query},
+        ilike(field,value){request.search=value;return query},
+        limit(value){request.limit=value;return query},
+        insert(value){request.insert=value;return query},
         update(value){request.update=value;return query},
         order(field,options){request.orders.push({field,...options});return query},
         range(start,end){request.start=start;request.end=end;return query},
@@ -247,6 +252,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
       assert.equal(route.request().method(), "GET", "the dashboard queue is read-only");
       const query = JSON.parse(url.searchParams.get("query"));
       if (query.table === "contractor_contacts") return route.fulfill({ json: { data: [], error: null } });
+      if (query.table === "contractors") return route.fulfill({ json: { data: [{ id: 17, company_name: "Company 17" }], error: null } });
       if (query.table === "projects") {
         projectReads++;
         assert.equal(query.status, "Active");
@@ -256,6 +262,10 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
       }
       assert.equal(query.table, "contractor_followups");
       reads++;
+      if (query.insert) {
+        rows.push({ ...followup(10), ...query.insert, contractor: { company_name: "Company 17" } });
+        return route.fulfill({ json: { data: [rows.at(-1)], error: null, count: 1 } });
+      }
       if (query.update) {
         const row = rows.find((item) => item.id === query.id);
         if (row) Object.assign(row, query.update);
@@ -340,6 +350,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     await page.goto(`${origin}/?page=followups`);
     await page.getByText("Follow-up 1", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Edit", exact: true }).count(), 0, "view access alone does not permit editing");
+    assert.equal(await page.getByRole("button", { name: "Add Follow-Up" }).count(), 0, "view access alone does not permit creation");
     await page.goto(`${origin}/?page=followups&edit=allowed`);
     await page.getByText("Follow-up 1", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Edit", exact: true }).first().click();
@@ -363,6 +374,17 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     assert.equal(rows[0].status, "Open", "a closed follow-up can be reopened without deleting its history");
     await page.getByRole("button", { name: "Show open" }).click();
     await page.getByText("Updated subject", { exact: true }).waitFor();
+    await page.goto(`${origin}/?page=followups&add=allowed`);
+    await page.getByRole("button", { name: "Add Follow-Up" }).click();
+    const creator = page.getByRole("dialog", { name: "Add Follow-Up" });
+    await creator.getByLabel("Search contractors").fill("Company");
+    await creator.getByRole("option", { name: "Company 17" }).waitFor({ state: "attached" });
+    await creator.getByLabel("Contractor", { exact: true }).selectOption("17");
+    await creator.getByLabel("Subject").fill("Synthetic new follow-up");
+    await creator.getByRole("button", { name: "Create Follow-Up" }).click();
+    await page.getByText("Synthetic new follow-up", { exact: true }).waitFor();
+    assert.equal(rows.at(-1).contractor_id, 17);
+    assert.equal(rows.at(-1).compliance_record_id, null);
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

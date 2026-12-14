@@ -12,10 +12,11 @@ export default function DashboardFollowups({ page = false }: { page?: boolean })
   const profile = useSessionProfile();
   if (!profile.system_administrator && (!canAccessModule(profile.permissions, "followups")
     || !canAccessModule(profile.permissions, "contractors"))) return null;
-  return <FollowupsQueue page={page} canEdit={profile.system_administrator || Boolean(profile.permissions.find(permission => permission.module === "followups")?.can_edit)} />;
+  const permission = profile.permissions.find(item => item.module === "followups");
+  return <FollowupsQueue page={page} canAdd={profile.system_administrator || Boolean(permission?.can_add)} canEdit={profile.system_administrator || Boolean(permission?.can_edit)} />;
 }
 
-function FollowupsQueue({ page, canEdit }: { page: boolean; canEdit: boolean }) {
+function FollowupsQueue({ page, canAdd, canEdit }: { page: boolean; canAdd: boolean; canEdit: boolean }) {
   const [open, setOpen] = useState(false);
   const [followups, setFollowups] = useState<DashboardFollowup[]>([]);
   const [loading, setLoading] = useState(true);
@@ -73,7 +74,7 @@ function FollowupsQueue({ page, canEdit }: { page: boolean; canEdit: boolean }) 
     };
   }, [open]);
 
-  if (page) return <Style3FollowupsQueue followups={followups} loading={loading} error={error} reload={reload} canEdit={canEdit} />;
+  if (page) return <Style3FollowupsQueue followups={followups} loading={loading} error={error} reload={reload} canAdd={canAdd} canEdit={canEdit} />;
 
   const contents = <div className="flex max-h-[90dvh] flex-col">
         <header className="flex shrink-0 items-center justify-between gap-4 border-b border-slate-200 px-5 py-4">

@@ -48,6 +48,22 @@ async function getDashboardFollowups(includeClosed: boolean): Promise<{
 export const getOpenFollowups = () => getDashboardFollowups(false);
 export const getAllDashboardFollowups = () => getDashboardFollowups(true);
 
+export async function searchFollowupContractors(search: string): Promise<{
+  data: { id: number; company_name: string }[] | null;
+  error: { message: string } | null;
+}> {
+  const term = search.trim();
+  if (term.length < 2) return { data: [], error: null };
+  const { data, error } = await supabase.from("contractors")
+    .select("id,company_name")
+    .eq("active", true)
+    .is("merged_into_contractor_id", null)
+    .ilike("company_name", `%${term.replace(/[\\%_]/g, "\\$&")}%`)
+    .order("company_name")
+    .limit(25);
+  return { data, error: error ? { message: error.message } : null };
+}
+
 export async function getFollowups(): Promise<{
   data: ContractorFollowup[] | null;
   error: { message: string } | null;
