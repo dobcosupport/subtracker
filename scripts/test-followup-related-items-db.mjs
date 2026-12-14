@@ -169,8 +169,59 @@ const functionSql = (source, name) => {
     console.log("PASS: reminder configuration defaults off, previews distinct recipients and dates, and respects completion and edit permissions");
     await db.exec(`
       CREATE ROLE service_role;
+      CREATE TABLE communication_channel_settings(channel text,revision integer,enabled boolean,automated_enabled boolean,
+        internal_email_enabled boolean,provider text,from_address text);
+      CREATE TABLE microsoft_email_connection_state(channel text,settings_revision integer,authentication_status text,delivery_status text);
+      CREATE TABLE dobco_contacts(email text,is_active boolean,receives_internal_email boolean);
+      CREATE TABLE contractor_contacts(email text,is_active boolean,receives_compliance_email boolean);
+      ALTER TABLE contractors ADD COLUMN company_name text NOT NULL DEFAULT 'Synthetic';
+      INSERT INTO communication_channel_settings VALUES('email',1,true,true,true,'microsoft_365','sender@example.invalid');
+      INSERT INTO microsoft_email_connection_state VALUES('email',1,'Verified','Accepted by Graph');
+    `);
+    await db.exec(read("supabase\\20261229_followup_internal_reminder_delivery.sql"));
+    const claim = async () => (await db.query("SELECT claim_followup_internal_reminders(1,1) AS reservations")).rows[0].reservations;
+    assert.deepEqual(await claim(), [], "disabled delivery never reserves reminders");
+    await db.exec(`
+      BEGIN;
+      SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
+      INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject,assigned_to)
+      VALUES(14,8,CURRENT_DATE+7,'Email','Synthetic delivery','00000000-0000-0000-0000-000000000002');
+      INSERT INTO contractor_followup_reminder_settings(followup_id,enabled,recipients,before_7_days)
+      VALUES(14,true,'both',true);
+      INSERT INTO dobco_contacts VALUES('editor@example.invalid',true,false);
+      UPDATE contractor_followup_reminder_delivery_control SET enabled=true;
+      SELECT set_config('request.jwt.claim.sub','',true);
+    `);
+    await db.exec("UPDATE communication_channel_settings SET automated_enabled=false");
+    assert.deepEqual(await claim(), [], "the existing automated-email switch remains authoritative");
+    await db.exec("UPDATE communication_channel_settings SET automated_enabled=true,internal_email_enabled=false");
+    assert.deepEqual(await claim(), [], "the existing internal-email switch remains authoritative");
+    await db.exec("UPDATE communication_channel_settings SET internal_email_enabled=true");
+    let reservations = await claim();
+    assert.equal(reservations.length, 1, "one eligible user is reserved at a time");
+    assert.equal(reservations[0].recipient, "viewer@example.invalid", "a matching opt-out suppresses the other address");
+    await db.query("SELECT finish_followup_internal_reminder($1,'accepted')", [reservations[0].token]);
+    assert.deepEqual(await claim(), [], "an opted-out address is never reserved");
+    await db.exec("UPDATE dobco_contacts SET receives_internal_email=true WHERE email='editor@example.invalid'");
+    reservations = await claim();
+    assert.equal(reservations.length, 1);
+    assert.equal(reservations[0].recipient, "editor@example.invalid");
+    await db.exec(`DO $$ BEGIN
+      BEGIN PERFORM finish_followup_internal_reminder(NULL,NULL); RAISE EXCEPTION 'Null outcome accepted';
+      EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+    END $$`);
+    await db.query("SELECT finish_followup_internal_reminder($1,'outcome_unknown')", [reservations[0].token]);
+    assert.deepEqual(await claim(), [], "accepted and uncertain outcomes are never reserved twice");
+    assert.deepEqual((await db.query("SELECT state FROM contractor_followup_reminder_deliveries WHERE followup_id=14 ORDER BY id")).rows.map(row => row.state), ["accepted", "outcome_unknown"]);
+    await db.exec("UPDATE contractor_followups SET status='Closed' WHERE id=14");
+    assert.deepEqual(await claim(), [], "closed follow-ups are not reserved");
+    await db.exec("SET LOCAL ROLE authenticated");
+    await assert.rejects(db.query("SELECT claim_followup_internal_reminders(1,1)"), /permission denied/);
+    await db.exec("ROLLBACK");
+    console.log("PASS: disabled reminder delivery, user-account eligibility, opt-outs, reservations and terminal outcomes");
+    await db.exec(`
       ALTER TABLE contractors ADD COLUMN active boolean NOT NULL DEFAULT true,
-        ADD COLUMN material_vendor_only boolean NOT NULL DEFAULT false, ADD COLUMN company_name text NOT NULL DEFAULT 'Synthetic';
+        ADD COLUMN material_vendor_only boolean NOT NULL DEFAULT false;
       ALTER TABLE compliance_types ADD COLUMN requires_expiration boolean NOT NULL DEFAULT true;
       ALTER TABLE compliance_records ADD COLUMN is_current boolean NOT NULL DEFAULT true, ADD COLUMN expiration_date date;
       CREATE TABLE mycoi_vendor_mappings(id integer PRIMARY KEY,contractor_id integer,active boolean);
