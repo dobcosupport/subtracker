@@ -39,6 +39,8 @@ try {
       assert.ok(["GET", "HEAD"].includes(request.method()), "Mutations are blocked");
       if (url.pathname === "/auth/v1/user") return route.fulfill({ json: user });
       const table = url.pathname.split("/").at(-1);
+      if (table === "contractor_followup_reminder_settings") return route.fulfill({ json: null });
+      if (table === "contractor_followup_reminder_delivery_control") return route.fulfill({ json: { enabled: false } });
       return route.fulfill({ json: table === "contractor_followups" ? followups : [] });
     });
     const page = await context.newPage();
@@ -64,6 +66,11 @@ try {
     assert.equal(await dialog.getByLabel("Priority").inputValue(), "High");
     assert.equal(await dialog.getByLabel("Assigned To").inputValue(), user.id);
     if (output) await page.screenshot({ path: path.join(output, `followups-editor-${width}.png`), fullPage: true });
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Reminders", exact: true }).click();
+    const reminders = page.getByRole("dialog", { name: "Follow-Up Reminders" });
+    await reminders.getByText("Automatic reminder delivery is disabled.").waitFor();
+    if (output) await page.screenshot({ path: path.join(output, `followups-reminders-${width}.png`), fullPage: true });
     assert.deepEqual(errors, []);
     await context.close();
   }
