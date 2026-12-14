@@ -487,6 +487,7 @@ let requirementData = await (await status(requirementNotifications.GET(request()
 assert.equal(requirementData.execution_enabled, false);
 assert.equal(requirementData.rules.find(rule => rule.compliance_type_id === 2).schedule_type, "non_expiring");
 assert.equal(requirementData.rules.find(rule => rule.insurance_item_key === "certificate_of_insurance").retired, true);
+assert.equal(requirementData.rules.filter(rule => rule.insurance_item_key === "certificate_of_insurance").length, 1);
 assert.ok(requirementData.rules.some(rule => rule.insurance_item_key === "general_liability"));
 ruleRows = [{ id: uuid(77), compliance_type_id: 1, insurance_item_key: null, automatic_enabled: false, configuration_ready: false,
   schedule_type: "expiration", sender_contact_id: null, internal_contact_id: null, revision: 1, eligibility_authority: "nj_pwc_monitoring" }];

@@ -33,7 +33,7 @@ export async function GET(request: Request) {
     const sources = [
       ...types.map(type => ({ compliance_type_id: type.id, insurance_item_key: null, name: type.compliance_name,
         retired: !type.active, expiration_allowed: type.requires_expiration, schedule_type: type.requires_expiration ? "expiration" as const : "non_expiring" as const })),
-      ...insuranceRelatedItems.map(item => ({ compliance_type_id: null, insurance_item_key: item.key, name: item.label, retired: false, expiration_allowed: true, schedule_type: "expiration" as const })),
+      ...insuranceRelatedItems.filter(item => item.key !== "certificate_of_insurance").map(item => ({ compliance_type_id: null, insurance_item_key: item.key, name: item.label, retired: false, expiration_allowed: true, schedule_type: "expiration" as const })),
       { compliance_type_id: null, insurance_item_key: "certificate_of_insurance", name: "Certificate of Insurance (Retired / Historical)", retired: true, expiration_allowed: true, schedule_type: "expiration" as const },
     ];
     const result: RequirementNotificationConfiguration = {
