@@ -315,6 +315,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
       const query = JSON.parse(url.searchParams.get("query"));
       if (query.table === "contractor_contacts") return route.fulfill({ json: { data: [], error: null } });
       if (query.table === "contractors") return route.fulfill({ json: { data: [{ id: 17, company_name: "Company 17" }], error: null } });
+      if (query.table === "contractor_followup_history") return route.fulfill({ json: { data: [{ id: 1, recorded_at: "2026-12-01T12:00:00Z", actor_id: "user-1", action: "UPDATE", previous_values: { notes: "Old note" }, current_values: { notes: "New note" } }], error: null } });
       if (query.table === "projects") {
         projectReads++;
         assert.equal(query.status, "Active");
@@ -413,6 +414,12 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     await page.getByText("Follow-up 1", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Edit", exact: true }).count(), 0, "view access alone does not permit editing");
     assert.equal(await page.getByRole("button", { name: "Add Follow-Up" }).count(), 0, "view access alone does not permit creation");
+    await page.getByRole("button", { name: "History", exact: true }).first().click();
+    const historyDialog = page.getByRole("dialog", { name: "Follow-Up History" });
+    await historyDialog.getByText("Changed: notes").waitFor();
+    await historyDialog.getByText("View values").click();
+    assert.match(await historyDialog.innerText(), /Old note.*New note/);
+    await historyDialog.getByRole("button", { name: "Close" }).click();
     await page.goto(`${origin}/?page=followups&edit=allowed`);
     await page.getByText("Follow-up 1", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Edit", exact: true }).first().click();

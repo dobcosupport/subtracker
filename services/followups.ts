@@ -56,6 +56,25 @@ async function getDashboardFollowups(includeClosed: boolean): Promise<{
 export const getOpenFollowups = () => getDashboardFollowups(false);
 export const getAllDashboardFollowups = () => getDashboardFollowups(true);
 
+export interface FollowupHistoryEntry {
+  id: number;
+  recorded_at: string;
+  actor_id: string | null;
+  action: "INSERT" | "UPDATE";
+  previous_values: Record<string, unknown> | null;
+  current_values: Record<string, unknown>;
+}
+
+export async function getFollowupHistory(id: number): Promise<{
+  data: FollowupHistoryEntry[] | null;
+  error: { message: string } | null;
+}> {
+  const { data, error } = await supabase.from("contractor_followup_history")
+    .select("id,recorded_at,actor_id,action,previous_values,current_values")
+    .eq("followup_id", id).order("id", { ascending: false }).limit(100);
+  return { data: data as FollowupHistoryEntry[] | null, error: error ? { message: error.message } : null };
+}
+
 export async function searchFollowupContractors(search: string): Promise<{
   data: { id: number; company_name: string }[] | null;
   error: { message: string } | null;
