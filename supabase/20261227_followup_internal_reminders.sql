@@ -75,4 +75,5 @@ $$;
 REVOKE ALL ON FUNCTION public.preview_followup_internal_reminders(INTEGER) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.preview_followup_internal_reminders(INTEGER) TO authenticated;
 
+NOTIFY pgrst, 'reload schema';
 COMMIT;

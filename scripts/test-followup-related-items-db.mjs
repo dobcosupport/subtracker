@@ -88,7 +88,11 @@ const functionSql = (source, name) => {
     console.log("PASS: unchanged invisible legacy record remains editable; new inaccessible links fail explicitly");
     const auditCount = (await db.query("SELECT count(*)::integer AS count FROM administration_audit_log")).rows[0].count;
     assert.equal(auditCount, 0, "SQL acceptance transaction rolls back all writes and audit rows");
-    await db.exec("ALTER TABLE user_profiles ADD COLUMN system_administrator boolean NOT NULL DEFAULT false");
+    await db.exec(`
+      ALTER TABLE user_profiles ADD COLUMN system_administrator boolean NOT NULL DEFAULT false;
+      CREATE TABLE communication_messages(id uuid PRIMARY KEY, created_by uuid REFERENCES user_profiles(auth_user_id));
+      ALTER TABLE contractor_followups ADD COLUMN origin_communication_id uuid REFERENCES communication_messages(id);
+    `);
     await db.exec(read("supabase\\20261226_followup_identity_history.sql"));
     const legacy = (await db.query("SELECT priority,created_by,assigned_to FROM contractor_followups WHERE id=5")).rows[0];
     assert.deepEqual(legacy, { priority: "Normal", created_by: null, assigned_to: null });
@@ -118,8 +122,17 @@ const functionSql = (source, name) => {
     assert.equal((await db.query("SELECT count(*)::integer AS count FROM contractor_followup_history")).rows[0].count, 2, "viewers can read authorized history");
     await assert.rejects(db.exec("INSERT INTO contractor_followup_history(followup_id,action,current_values) VALUES(11,'UPDATE','{}')"), /permission denied/);
     await db.exec("ROLLBACK");
+    await db.exec(`
+      BEGIN;
+      SELECT set_config('request.jwt.claim.sub','',true);
+      INSERT INTO communication_messages VALUES('00000000-0000-0000-0000-000000000020','00000000-0000-0000-0000-000000000001');
+      INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject,origin_communication_id)
+      VALUES(13,8,'2026-12-30','Email','Synthetic email follow-up','00000000-0000-0000-0000-000000000020');
+    `);
+    assert.equal((await db.query("SELECT created_by FROM contractor_followups WHERE id=13")).rows[0].created_by, "00000000-0000-0000-0000-000000000001");
+    assert.equal((await db.query("SELECT actor_id FROM contractor_followup_history WHERE followup_id=13")).rows[0].actor_id, "00000000-0000-0000-0000-000000000001");
+    await db.exec("ROLLBACK");
     console.log("PASS: identity migration preserves legacy attribution, validates assignees and records protected history");
-    await db.exec("CREATE TABLE communication_messages(id uuid PRIMARY KEY)");
     await db.exec(read("supabase\\20261227_followup_internal_reminders.sql"));
     assert.equal((await db.query("SELECT enabled FROM contractor_followup_reminder_delivery_control")).rows[0].enabled, false);
     await db.exec(`

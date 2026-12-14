@@ -149,4 +149,5 @@ $$;
 REVOKE ALL ON FUNCTION public.generate_expiration_followups(DATE) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.generate_expiration_followups(DATE) TO service_role;
 
+NOTIFY pgrst, 'reload schema';
 COMMIT;

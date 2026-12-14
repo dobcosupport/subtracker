@@ -30,6 +30,9 @@ RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_t
 BEGIN
     IF TG_OP = 'INSERT' THEN
         NEW.created_by := auth.uid();
+        IF NEW.created_by IS NULL AND NEW.origin_communication_id IS NOT NULL THEN
+            SELECT created_by INTO NEW.created_by FROM public.communication_messages WHERE id = NEW.origin_communication_id;
+        END IF;
         ELSIF NEW.created_by IS DISTINCT FROM OLD.created_by
             AND NOT (NEW.created_by IS NULL AND OLD.created_by IS NOT NULL
                 AND NOT EXISTS (SELECT 1 FROM public.user_profiles WHERE auth_user_id = OLD.created_by)) THEN
@@ -54,7 +57,8 @@ RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_t
 BEGIN
     IF TG_OP = 'UPDATE' AND NEW IS NOT DISTINCT FROM OLD THEN RETURN NEW; END IF;
     INSERT INTO public.contractor_followup_history (followup_id, actor_id, action, previous_values, current_values)
-    VALUES (NEW.id, auth.uid(), TG_OP, CASE WHEN TG_OP = 'UPDATE' THEN to_jsonb(OLD) ELSE NULL END, to_jsonb(NEW));
+    VALUES (NEW.id, CASE WHEN TG_OP = 'INSERT' THEN coalesce(auth.uid(), NEW.created_by) ELSE auth.uid() END,
+        TG_OP, CASE WHEN TG_OP = 'UPDATE' THEN to_jsonb(OLD) ELSE NULL END, to_jsonb(NEW));
     RETURN NEW;
 END;
 $$;
@@ -65,4 +69,5 @@ CREATE TRIGGER record_followup_history AFTER INSERT OR UPDATE ON public.contract
 REVOKE ALL ON FUNCTION public.validate_followup_identity() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.record_followup_history() FROM PUBLIC, anon, authenticated;
 
+NOTIFY pgrst, 'reload schema';
 COMMIT;
