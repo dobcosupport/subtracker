@@ -187,6 +187,15 @@ try {
     assert.equal(await related.inputValue(), value);
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
   }
+  const policyFollowup = tables.contractor_followups.find(row => row.subject === "SYNTHETIC category General Liability");
+  policyFollowup.status = "Open";
+  policyFollowup.insurance_policy_id = 51;
+  await page.reload();
+  await open(policyFollowup.subject);
+  page.once("dialog", dialog => dialog.accept());
+  await related.selectOption("insurance:workers_compensation");
+  await save();
+  assert.equal(policyFollowup.insurance_policy_id, null, "changing a related category explicitly clears its specific policy");
   await page.getByRole("button", { name: "+ Add Follow-Up", exact: true }).first().click();
   await related.selectOption("insurance:general_liability");
   await page.getByRole("textbox", { name: "Subject", exact: true }).fill("SYNTHETIC failed save");

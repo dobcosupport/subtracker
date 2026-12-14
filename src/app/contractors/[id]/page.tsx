@@ -753,7 +753,9 @@ export default function ContractorDetailPage() {
       setSaving(false);
       return;
     }
-    const payload = { ...relationship, followup_date: followupForm.followup_date, followup_method: followupForm.followup_method as ContractorFollowup["followup_method"], subject: followupForm.subject.trim(), notes: followupForm.notes.trim() || null, status: followupForm.status as ContractorFollowup["status"] };
+    const clearPolicy = editingFollowup && "insurance_policy_id" in editingFollowup
+      && followupForm.related_item !== getFollowupRelatedValue(editingFollowup, records);
+    const payload = { ...relationship, ...(clearPolicy ? { insurance_policy_id: null } : {}), followup_date: followupForm.followup_date, followup_method: followupForm.followup_method as ContractorFollowup["followup_method"], subject: followupForm.subject.trim(), notes: followupForm.notes.trim() || null, status: followupForm.status as ContractorFollowup["status"] };
     const { data: savedFollowups, error: saveError } = editingFollowup
       ? await updateFollowup(editingFollowup.id, payload)
       : await createFollowup({ contractor_id: contractorId, ...payload });
@@ -778,7 +780,7 @@ export default function ContractorDetailPage() {
   const openFollowupEdit = (followup: ContractorFollowup) => { setEditingFollowup(followup); setFollowupForm({ followup_date: followup.followup_date, followup_method: followup.followup_method, related_item: getFollowupRelatedValue(followup, records), compliance_record_id: followup.compliance_record_id ? String(followup.compliance_record_id) : "", subject: followup.subject, notes: followup.notes ?? "", status: followup.status }); setFollowupError(null); setFollowupModalOpen(true); };
   const changeFollowupRelatedItem = (value: string) => {
     if (value === followupForm.related_item) return;
-    if (followupForm.compliance_record_id && !window.confirm("Changing Related Item will clear the selected specific compliance record. Continue?")) return;
+    if ((followupForm.compliance_record_id || editingFollowup?.insurance_policy_id) && !window.confirm("Changing Related Item will clear the selected specific record. Continue?")) return;
     setFollowupForm((current) => ({ ...current, related_item: value, compliance_record_id: "" }));
   };
   const matchingFollowupRecords = records.filter((record) => followupForm.related_item === `compliance:${record.compliance_type_id}`);
