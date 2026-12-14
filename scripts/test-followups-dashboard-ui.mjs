@@ -13,6 +13,7 @@ const user = { id: "00000000-0000-0000-0000-000000000001", email: "fixture@examp
 const followups = [{ id: 1, contractor_id: 17, contractor: { company_name: "Example Construction" },
   followup_date: "2027-01-08", followup_method: "Email", compliance_record_id: null, compliance_type_id: null,
   insurance_item_key: null, subject: "Request updated certificate", notes: "Awaiting updated policy documentation.",
+  priority: "High", created_by: user.id, assigned_to: user.id,
   status: "Open", created_at: "2026-12-01T12:00:00Z" }];
 const browser = await chromium.launch({ headless: true });
 try {
@@ -30,6 +31,7 @@ try {
           permissions: ["dashboard", "contractors", "followups"].map(module => ({ module, can_view: true, can_add: true, can_edit: true, can_manage: true, can_delete: false })),
         } });
         if (url.pathname === "/api/followups/email-origins") return route.fulfill({ json: { origins: { 1: null } } });
+        if (url.pathname === "/api/followups/users") return route.fulfill({ json: { users: [{ id: user.id, name: "Example Admin", eligible: true }] } });
         if (url.pathname.startsWith("/api/")) return route.fulfill({ status: 403, json: { error: "Unexpected API blocked" } });
         return route.continue();
       }
@@ -44,6 +46,7 @@ try {
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(`${app}/followups`, { waitUntil: "domcontentloaded" });
     await page.getByText("Request updated certificate", { exact: true }).waitFor({ timeout: 30000 });
+    await page.getByText(/Priority: High.*Created By: Example Admin.*Assigned To: Example Admin/).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `Horizontal overflow at ${width}px`);
     if (width > 900) {
       const visible = await page.getByRole("button", { name: "Edit", exact: true }).evaluate(element => {
@@ -58,6 +61,8 @@ try {
     const dialog = page.getByRole("dialog", { name: "Edit Follow-Up" });
     await dialog.getByLabel("Subject").waitFor();
     assert.equal(await dialog.getByLabel("Subject").inputValue(), "Request updated certificate");
+    assert.equal(await dialog.getByLabel("Priority").inputValue(), "High");
+    assert.equal(await dialog.getByLabel("Assigned To").inputValue(), user.id);
     if (output) await page.screenshot({ path: path.join(output, `followups-editor-${width}.png`), fullPage: true });
     assert.deepEqual(errors, []);
     await context.close();
