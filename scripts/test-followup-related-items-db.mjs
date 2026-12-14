@@ -88,5 +88,36 @@ const functionSql = (source, name) => {
     console.log("PASS: unchanged invisible legacy record remains editable; new inaccessible links fail explicitly");
     const auditCount = (await db.query("SELECT count(*)::integer AS count FROM administration_audit_log")).rows[0].count;
     assert.equal(auditCount, 0, "SQL acceptance transaction rolls back all writes and audit rows");
+    await db.exec("ALTER TABLE user_profiles ADD COLUMN system_administrator boolean NOT NULL DEFAULT false");
+    await db.exec(read("supabase\\20261226_followup_identity_history.sql"));
+    const legacy = (await db.query("SELECT priority,created_by,assigned_to FROM contractor_followups WHERE id=5")).rows[0];
+    assert.deepEqual(legacy, { priority: "Normal", created_by: null, assigned_to: null });
+    assert.equal((await db.query("SELECT count(*)::integer AS count FROM contractor_followup_history")).rows[0].count, 0);
+    await db.exec(`
+      BEGIN; SET LOCAL ROLE authenticated;
+      SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
+      INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject,created_by,assigned_to)
+      VALUES(11,8,'2026-12-30','Email','Synthetic identity',
+        '00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000002');
+      UPDATE contractor_followups SET priority='High', notes='Synthetic note' WHERE id=11;
+      DO $$ BEGIN
+        BEGIN UPDATE contractor_followups SET created_by='00000000-0000-0000-0000-000000000002' WHERE id=11;
+          RAISE EXCEPTION 'Creator was changed'; EXCEPTION WHEN check_violation THEN NULL; END;
+        BEGIN UPDATE contractor_followups SET assigned_to='00000000-0000-0000-0000-000000000003' WHERE id=11;
+          RAISE EXCEPTION 'Inactive user was assigned'; EXCEPTION WHEN check_violation THEN NULL; END;
+      END $$;
+    `);
+    const identity = (await db.query("SELECT created_by,assigned_to,priority FROM contractor_followups WHERE id=11")).rows[0];
+    assert.deepEqual(identity, { created_by: "00000000-0000-0000-0000-000000000001", assigned_to: "00000000-0000-0000-0000-000000000002", priority: "High" });
+    const history = (await db.query("SELECT action,actor_id FROM contractor_followup_history WHERE followup_id=11 ORDER BY id")).rows;
+    assert.deepEqual(history.map(row => row.action), ["INSERT", "UPDATE"]);
+    assert.ok(history.every(row => row.actor_id === identity.created_by));
+    await db.exec("SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000003',true)");
+    assert.equal((await db.query("SELECT count(*)::integer AS count FROM contractor_followup_history")).rows[0].count, 0, "inactive users cannot read history");
+    await db.exec("SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true)");
+    assert.equal((await db.query("SELECT count(*)::integer AS count FROM contractor_followup_history")).rows[0].count, 2, "viewers can read authorized history");
+    await assert.rejects(db.exec("INSERT INTO contractor_followup_history(followup_id,action,current_values) VALUES(11,'UPDATE','{}')"), /permission denied/);
+    await db.exec("ROLLBACK");
+    console.log("PASS: identity migration preserves legacy attribution, validates assignees and records protected history");
   } finally { await db.close(); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });
