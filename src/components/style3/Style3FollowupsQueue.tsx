@@ -4,7 +4,9 @@ import Link from "next/link";
 import FollowupEmailSent from "@/components/FollowupEmailSent";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createFollowup, followupMethods, followupStatuses, searchFollowupContractors, updateFollowup, type DashboardFollowup } from "@/services/followups";
-import type { FollowupMethod, FollowupStatus } from "@/types/database";
+import { getComplianceHistoryForContractor, getComplianceTypes } from "@/services/compliance";
+import { followupRecordLabel, insuranceRelatedItems } from "@/lib/followup-related-item";
+import type { ComplianceHistoryRecord, ComplianceType, FollowupMethod, FollowupStatus } from "@/types/database";
 import { localCalendarDate, matchesFollowupFilter, type FollowupQueueFilter } from "@/services/followup-queue";
 import Style3SummaryCards from "./Style3SummaryCards";
 import shared from "./style3.module.css";
@@ -43,8 +45,13 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   const [contractorSearch, setContractorSearch] = useState("");
   const [contractors, setContractors] = useState<{ id: number; company_name: string }[]>([]);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [relatedTypes, setRelatedTypes] = useState<ComplianceType[]>([]);
+  const [relatedRecords, setRelatedRecords] = useState<ComplianceHistoryRecord[]>([]);
+  const [relatedError, setRelatedError] = useState<string | null>(null);
+  const [relatedLoadedFor, setRelatedLoadedFor] = useState<number | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const editingId = editing?.id;
+  const contractorId = editing?.contractor_id;
   useEffect(() => {
     if (editingId === undefined) return;
     const element = dialog.current;
@@ -63,11 +70,26 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
     }, 250);
     return () => { active = false; window.clearTimeout(timer); };
   }, [contractorSearch, editingId]);
+  useEffect(() => {
+    if (!contractorId) return;
+    let active = true;
+    void Promise.all([getComplianceTypes(), getComplianceHistoryForContractor(contractorId)]).then(([types, records]) => {
+      if (!active) return;
+      setRelatedTypes(types.data ?? []);
+      setRelatedRecords(records.data ?? []);
+      setRelatedError(types.error?.message ?? records.error?.message ?? null);
+      setRelatedLoadedFor(contractorId);
+    }).catch(() => { if (active) { setRelatedError("Unable to load related items."); setRelatedLoadedFor(contractorId); } });
+    return () => { active = false; };
+  }, [contractorId]);
   const today = useSyncExternalStore(subscribeDate, currentDate, serverDate);
   const unavailable = loading || error !== null || !today;
   const items = cards.map(item => ({ ...item, value: followups.filter(row => matchesFollowupFilter(row, item.key, today)).length }));
   const rows = followups.filter(row => showClosed ? row.status === "Resolved" || row.status === "Closed" : matchesFollowupFilter(row, filter, today));
   const undated = followups.filter(row => matchesFollowupFilter(row, "open", today) && !row.followup_date).length;
+  const linkedTypeId = editing?.compliance_type_id ?? (relatedLoadedFor === contractorId ? relatedRecords.find(record => record.id === editing?.compliance_record_id)?.compliance_type_id : undefined);
+  const relatedValue = editing?.insurance_item_key ? `insurance:${editing.insurance_item_key}`
+    : linkedTypeId ? `compliance:${linkedTypeId}` : editing?.compliance_record_id ? `legacy:${editing.compliance_record_id}` : "";
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!editing || (editing.id === 0 ? !canAdd : !canEdit) || saving) return;
@@ -139,6 +161,24 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
         <label className="block text-sm">Follow-Up Date<input className={`${shared.input} mt-1 w-full`} required type="date" value={editing.followup_date} onChange={(event) => setEditing({ ...editing, followup_date: event.target.value })} /></label>
         <label className="block text-sm">Method<select className={`${shared.input} mt-1 w-full`} value={editing.followup_method} onChange={(event) => setEditing({ ...editing, followup_method: event.target.value as FollowupMethod })}>{followupMethods.map(method => <option key={method}>{method}</option>)}</select></label>
         <label className="block text-sm">Status<select className={`${shared.input} mt-1 w-full`} value={editing.status} onChange={(event) => setEditing({ ...editing, status: event.target.value as FollowupStatus })}>{followupStatuses.map(status => <option key={status}>{status}</option>)}</select></label>
+        {editing.contractor_id ? <>
+          <label className="block text-sm">Related Item<select aria-label="Related Item" className={`${shared.input} mt-1 w-full`} disabled={relatedLoadedFor !== contractorId || Boolean(relatedError)} value={relatedValue} onChange={(event) => {
+            const value = event.target.value;
+            if (value === relatedValue) return;
+            if (editing.compliance_record_id && !window.confirm("Changing Related Item will clear the selected specific compliance record. Continue?")) return;
+            const insurance = insuranceRelatedItems.find(item => value === `insurance:${item.key}`);
+            setEditing({ ...editing, compliance_record_id: null, compliance_type_id: value.startsWith("compliance:") ? Number(value.slice(11)) : null, insurance_item_key: insurance?.key ?? null });
+          }}><option value="">None / General Follow-Up</option>
+            {relatedValue && !relatedTypes.some(type => relatedValue === `compliance:${type.id}`) && !insuranceRelatedItems.some(item => relatedValue === `insurance:${item.key}`) ? <option value={relatedValue}>Previously linked item (historical / unavailable)</option> : null}
+            <optgroup label="Compliance">{relatedTypes.map(type => <option key={type.id} value={`compliance:${type.id}`}>{type.compliance_name}</option>)}</optgroup>
+            <optgroup label="Insurance">{insuranceRelatedItems.map(item => <option key={item.key} value={`insurance:${item.key}`}>{item.label}</option>)}</optgroup>
+          </select></label>
+          {relatedValue.startsWith("compliance:") || relatedValue.startsWith("legacy:") ? <label className="block text-sm">Specific Compliance Record (Optional)<select aria-label="Specific Compliance Record (Optional)" className={`${shared.input} mt-1 w-full`} disabled={relatedLoadedFor !== contractorId || Boolean(relatedError)} value={editing.compliance_record_id ?? ""} onChange={(event) => setEditing({ ...editing, compliance_record_id: event.target.value ? Number(event.target.value) : null })}><option value="">No specific record</option>
+            {editing.compliance_record_id && !relatedRecords.some(record => record.id === editing.compliance_record_id && record.compliance_type_id === linkedTypeId) ? <option value={editing.compliance_record_id}>Previously linked compliance record #{editing.compliance_record_id} (unavailable)</option> : null}
+            {relatedRecords.filter(record => record.compliance_type_id === linkedTypeId).map(record => <option key={record.id} value={record.id}>{followupRecordLabel(record)}</option>)}
+          </select></label> : null}
+          {relatedError ? <p role="alert" className={shared.error}>Unable to load related items: {relatedError}. Existing links are preserved.</p> : null}
+        </> : null}
         <label className="block text-sm">Notes<textarea className={`${shared.input} mt-1 w-full`} rows={4} value={editing.notes ?? ""} onChange={(event) => setEditing({ ...editing, notes: event.target.value })} /></label>
         <div className="flex justify-end gap-2"><button className={styles.compactButton} type="button" disabled={saving} onClick={() => setEditing(null)}>Cancel</button><button className={styles.compactButton} type="submit" disabled={saving}>{saving ? "Saving..." : editing.id === 0 ? "Create Follow-Up" : "Save Changes"}</button></div>
       </form>

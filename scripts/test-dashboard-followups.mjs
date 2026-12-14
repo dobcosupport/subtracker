@@ -117,6 +117,16 @@ test("failed pages expose an error rather than a partial or success-shaped empty
   assert.equal(result.error.message, "Synthetic read failure");
 });
 
+test("COI is available as a follow-up association", () => {
+  const loadedModule = { exports: {} };
+  const source = fs.readFileSync(path.join(root, "src", "lib", "followup-related-item.ts"), "utf8");
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+    { module: loadedModule, exports: loadedModule.exports });
+  const payload = loadedModule.exports.followupRelationshipPayload("insurance:certificate_of_insurance", "");
+  assert.equal(payload.insurance_item_key, "certificate_of_insurance");
+  assert.equal(payload.compliance_record_id, null);
+});
+
 test("mounted Dashboard queue, count, navigation, permissions, refresh and unchanged compliance cards", async () => {
   const webpack = require("next/dist/compiled/webpack/webpack").webpack;
   const { chromium } = createRequire(path.join(root, "worker", "nj-pwc", "package.json"))("playwright");
@@ -184,6 +194,10 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
   const emailOrigins = file("email-origins.js", `export const readJson = async url => ({
     origins:Object.fromEntries(new URL(url,location.origin).searchParams.get("ids").split(",").map(id=>[id,null]))
   });`);
+  const compliance = file("compliance.js", `
+    export const getComplianceTypes = async () => ({data:[{id:4,compliance_name:"NJ PWC",active:true}],error:null});
+    export const getComplianceHistoryForContractor = async id => ({data:[{id:31,contractor_id:id,compliance_type_id:4,compliance_name:"NJ PWC",registration_number:"123",active:true,is_current:true,expiration_date:null}],error:null});
+  `);
   let server;
   let browser;
   try {
@@ -201,6 +215,8 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
             "@/components/FollowupEmailSent": path.join(root, "src", "components", "FollowupEmailSent.tsx"),
             "@/components/ContractorCommunicationDetails": dynamic,
             "@/lib/followup-email": path.join(root, "src", "lib", "followup-email.ts"),
+            "@/lib/followup-related-item": path.join(root, "src", "lib", "followup-related-item.ts"),
+            "@/services/compliance": compliance,
             "@/lib/permissions": path.join(root, "src", "lib", "permissions.ts"),
             "@/services/dashboard": dashboard, "@/services/pwc-missing": pwc,
             "@/services/followups": path.join(root, "services", "followups.ts"),
@@ -355,6 +371,8 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     await page.getByText("Follow-up 1", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Edit", exact: true }).first().click();
     const editor = page.getByRole("dialog", { name: "Edit Follow-Up" });
+    await editor.getByRole("option", { name: "NJ PWC", exact: true }).waitFor({ state: "attached" });
+    assert.equal(await editor.getByLabel("Specific Compliance Record (Optional)").inputValue(), "31");
     await editor.getByLabel("Subject").fill("Updated subject");
     await editor.getByLabel("Notes").fill("Updated notes");
     await editor.getByLabel("Status").selectOption("Closed");
@@ -380,11 +398,14 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     await creator.getByLabel("Search contractors").fill("Company");
     await creator.getByRole("option", { name: "Company 17" }).waitFor({ state: "attached" });
     await creator.getByLabel("Contractor", { exact: true }).selectOption("17");
+    await creator.getByRole("option", { name: "General Liability", exact: true }).waitFor({ state: "attached" });
+    await creator.getByLabel("Related Item").selectOption("insurance:general_liability");
     await creator.getByLabel("Subject").fill("Synthetic new follow-up");
     await creator.getByRole("button", { name: "Create Follow-Up" }).click();
     await page.getByText("Synthetic new follow-up", { exact: true }).waitFor();
     assert.equal(rows.at(-1).contractor_id, 17);
     assert.equal(rows.at(-1).compliance_record_id, null);
+    assert.equal(rows.at(-1).insurance_item_key, "general_liability");
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();
