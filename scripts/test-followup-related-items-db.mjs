@@ -154,5 +154,58 @@ const functionSql = (source, name) => {
       ROLLBACK;
     `);
     console.log("PASS: reminder configuration defaults off, previews distinct recipients and dates, and respects completion and edit permissions");
+    await db.exec(`
+      CREATE ROLE service_role;
+      ALTER TABLE contractors ADD COLUMN active boolean NOT NULL DEFAULT true,
+        ADD COLUMN material_vendor_only boolean NOT NULL DEFAULT false, ADD COLUMN company_name text NOT NULL DEFAULT 'Synthetic';
+      ALTER TABLE compliance_types ADD COLUMN requires_expiration boolean NOT NULL DEFAULT true;
+      ALTER TABLE compliance_records ADD COLUMN is_current boolean NOT NULL DEFAULT true, ADD COLUMN expiration_date date;
+      CREATE TABLE mycoi_vendor_mappings(id integer PRIMARY KEY,contractor_id integer,active boolean);
+      CREATE TABLE projects(id integer PRIMARY KEY,status text,public_works boolean);
+      CREATE TABLE contractor_projects(contractor_id integer,project_id integer,active boolean);
+      INSERT INTO projects VALUES(1,'Active',true);
+      INSERT INTO contractor_projects VALUES(8,1,true);
+      CREATE TABLE mycoi_policies(id integer PRIMARY KEY,contractor_id integer,vendor_mapping_id integer,
+        policy_line_key text,expiration_date date,active boolean,is_current boolean);
+      CREATE FUNCTION nj_pwc_daily_contractor_eligible(integer) RETURNS boolean LANGUAGE sql AS $$ SELECT $1=8 $$;
+      CREATE FUNCTION nj_pwc_assignment_qualifies(boolean,text,boolean,boolean,text,boolean) RETURNS boolean LANGUAGE sql
+        AS $$ SELECT $1 AND NOT $3 AND $4 AND $5='Active' AND $6 $$;
+      INSERT INTO contractors(id,material_vendor_only) VALUES(10,true);
+      INSERT INTO compliance_records(id,contractor_id,compliance_type_id,active,expiration_date)
+      VALUES(201,9,6,true,'2027-03-31'),(202,10,6,true,'2027-03-31');
+      UPDATE compliance_records SET expiration_date='2027-03-31' WHERE id IN (101,200);
+      INSERT INTO mycoi_vendor_mappings VALUES(1,8,true),(2,10,true);
+      INSERT INTO mycoi_policies VALUES(501,8,1,'workers compensation','2027-03-31',true,true),
+        (502,10,2,'general liability','2027-03-31',true,true);
+    `);
+    await db.exec(read("supabase\\20261228_followup_expiration_generation.sql"));
+    const generate = async date => (await db.query("SELECT generate_expiration_followups($1::date) AS count", [date])).rows[0].count;
+    assert.equal(await generate("2026-12-31"), 0, "generation is disabled by default");
+    await db.exec("UPDATE followup_expiration_generation_control SET enabled=true");
+    assert.equal(await generate("2026-12-31"), 2, "only eligible compliance and insurance create 90-day follow-ups");
+    assert.equal(await generate("2026-12-31"), 0, "repeated runs do not duplicate follow-ups");
+    assert.equal(await generate("2027-01-30"), 2);
+    assert.equal(await generate("2027-03-01"), 2);
+    let generated = (await db.query("SELECT compliance_record_id,insurance_policy_id,interval_days,superseded_at FROM followup_expiration_generation_history ORDER BY id")).rows;
+    assert.deepEqual(generated.map(row => row.interval_days), [90, 90, 60, 60, 30, 30]);
+    assert.ok(generated.every(row => row.compliance_record_id === 101 || row.insurance_policy_id === 501));
+    await db.exec("UPDATE compliance_records SET expiration_date='2027-04-30' WHERE id=101");
+    assert.equal(await generate("2027-01-30"), 1, "a changed expiration starts a new eligible cycle");
+    generated = (await db.query("SELECT compliance_record_id,expiration_date,superseded_at FROM followup_expiration_generation_history ORDER BY id")).rows;
+    assert.equal(generated.filter(row => row.compliance_record_id === 101 && row.superseded_at !== null).length, 3);
+    assert.equal((await db.query("SELECT count(*)::integer AS count FROM contractor_followups WHERE status <> 'Open'")).rows[0].count, 0, "generation does not modify existing follow-up status");
+    await db.exec(`
+      DO $$ BEGIN
+        BEGIN
+          INSERT INTO contractor_followups(contractor_id,insurance_item_key,insurance_policy_id,followup_date,followup_method,subject)
+          VALUES(9,'workers_compensation',501,'2027-01-01','Other','Mismatched policy');
+          RAISE EXCEPTION 'Cross-contractor insurance link accepted';
+        EXCEPTION WHEN check_violation THEN NULL; END;
+      END $$;
+      BEGIN; SET LOCAL ROLE authenticated;
+    `);
+    await assert.rejects(db.query("SELECT generate_expiration_followups('2027-01-30')"), /permission denied/);
+    await db.exec("ROLLBACK");
+    console.log("PASS: expiration generation is gated, idempotent and source-linked, honors eligibility and marks changed expirations superseded");
   } finally { await db.close(); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });
