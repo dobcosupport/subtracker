@@ -119,5 +119,40 @@ const functionSql = (source, name) => {
     await assert.rejects(db.exec("INSERT INTO contractor_followup_history(followup_id,action,current_values) VALUES(11,'UPDATE','{}')"), /permission denied/);
     await db.exec("ROLLBACK");
     console.log("PASS: identity migration preserves legacy attribution, validates assignees and records protected history");
+    await db.exec("CREATE TABLE communication_messages(id uuid PRIMARY KEY)");
+    await db.exec(read("supabase\\20261227_followup_internal_reminders.sql"));
+    assert.equal((await db.query("SELECT enabled FROM contractor_followup_reminder_delivery_control")).rows[0].enabled, false);
+    await db.exec(`
+      BEGIN; SET LOCAL ROLE authenticated;
+      SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
+      INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject,assigned_to)
+      VALUES(12,8,'2026-12-30','Email','Synthetic reminder','00000000-0000-0000-0000-000000000002');
+      INSERT INTO contractor_followup_reminder_settings(followup_id,enabled,recipients,before_7_days,before_3_days,before_1_day,on_due_date,custom_date)
+      VALUES(12,true,'both',true,true,true,true,'2026-12-23');
+    `);
+    const preview = (await db.query("SELECT scheduled_date,recipient_id FROM preview_followup_internal_reminders(12)")).rows;
+    assert.equal(preview.length, 8, "overlapping custom dates and identical recipients are deduplicated");
+    assert.equal(new Set(preview.map(row => `${row.scheduled_date}:${row.recipient_id}`)).size, 8);
+    await db.exec("UPDATE contractor_followups SET status='Closed' WHERE id=12");
+    assert.equal((await db.query("SELECT * FROM preview_followup_internal_reminders(12)")).rows.length, 0, "closed follow-ups have no future reminders");
+    await db.exec("UPDATE contractor_followups SET status='Open',assigned_to=created_by WHERE id=12");
+    assert.equal((await db.query("SELECT * FROM preview_followup_internal_reminders(12)")).rows.length, 4, "creator and assignee are deduplicated when identical");
+    await db.exec("SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true)");
+    assert.equal((await db.query("UPDATE contractor_followup_reminder_settings SET enabled=false WHERE followup_id=12 RETURNING followup_id")).rows.length, 0, "view-only users cannot modify reminder settings");
+    await db.exec("ROLLBACK");
+    await db.exec(`
+      BEGIN;
+      INSERT INTO contractor_followup_reminder_deliveries(followup_id,recipient_id,due_date_snapshot,scheduled_date,state)
+      VALUES(5,'00000000-0000-0000-0000-000000000001','2026-12-30','2026-12-23','reserved');
+      DO $$ BEGIN
+        BEGIN
+          INSERT INTO contractor_followup_reminder_deliveries(followup_id,recipient_id,due_date_snapshot,scheduled_date,state)
+          VALUES(5,'00000000-0000-0000-0000-000000000001','2026-12-30','2026-12-23','reserved');
+          RAISE EXCEPTION 'Duplicate reminder reservation accepted';
+        EXCEPTION WHEN unique_violation THEN NULL; END;
+      END $$;
+      ROLLBACK;
+    `);
+    console.log("PASS: reminder configuration defaults off, previews distinct recipients and dates, and respects completion and edit permissions");
   } finally { await db.close(); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });
