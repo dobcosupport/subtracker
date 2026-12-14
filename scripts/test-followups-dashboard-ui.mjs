@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "../worker/nj-pwc/node_modules/playwright");
+const app = process.env.TEST_APP_URL;
+assert.ok(app && ["localhost", "127.0.0.1"].includes(new URL(app).hostname), "Use an isolated local preview.");
+const output = process.env.FOLLOWUP_SCREENSHOT_DIR;
+if (output) fs.mkdirSync(output, { recursive: true });
+const user = { id: "00000000-0000-0000-0000-000000000001", email: "fixture@example.invalid", aud: "authenticated", app_metadata: {}, user_metadata: {} };
+const followups = [{ id: 1, contractor_id: 17, contractor: { company_name: "Example Construction" },
+  followup_date: "2027-01-08", followup_method: "Email", compliance_record_id: null, compliance_type_id: null,
+  insurance_item_key: null, subject: "Request updated certificate", notes: "Awaiting updated policy documentation.",
+  status: "Open", created_at: "2026-12-01T12:00:00Z" }];
+const browser = await chromium.launch({ headless: true });
+try {
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const context = await browser.newContext({ viewport: { width, height } });
+    await context.addInitScript((account) => localStorage.setItem("sb-synthetic-auth-token", JSON.stringify({
+      access_token: "synthetic-token", refresh_token: "synthetic-refresh", token_type: "bearer",
+      expires_at: Math.floor(Date.now() / 1000) + 3600, user: account,
+    })), user);
+    await context.route("**/*", async (route) => {
+      const request = route.request(), url = new URL(request.url());
+      if (url.origin === new URL(app).origin) {
+        if (url.pathname === "/api/auth/session") return route.fulfill({ json: {
+          profile: { ...user, name: "Example Admin", role: "Administrator", status: "Active", system_administrator: true },
+          permissions: ["dashboard", "contractors", "followups"].map(module => ({ module, can_view: true, can_add: true, can_edit: true, can_manage: true, can_delete: false })),
+        } });
+        if (url.pathname === "/api/followups/email-origins") return route.fulfill({ json: { origins: { 1: null } } });
+        if (url.pathname.startsWith("/api/")) return route.fulfill({ status: 403, json: { error: "Unexpected API blocked" } });
+        return route.continue();
+      }
+      assert.equal(url.origin, "https://synthetic.invalid", "Unexpected external network request");
+      assert.ok(["GET", "HEAD"].includes(request.method()), "Mutations are blocked");
+      if (url.pathname === "/auth/v1/user") return route.fulfill({ json: user });
+      const table = url.pathname.split("/").at(-1);
+      return route.fulfill({ json: table === "contractor_followups" ? followups : [] });
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(`${app}/followups`, { waitUntil: "domcontentloaded" });
+    await page.getByText("Request updated certificate", { exact: true }).waitFor({ timeout: 30000 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `Horizontal overflow at ${width}px`);
+    if (width > 900) {
+      const visible = await page.getByRole("button", { name: "Edit", exact: true }).evaluate(element => {
+        const bounds = element.getBoundingClientRect();
+        const container = element.closest("[class*='tableScroll']").getBoundingClientRect();
+        return bounds.left >= container.left && bounds.right <= container.right;
+      });
+      assert.equal(visible, true, "Edit action is visible without horizontal scrolling on desktop");
+    }
+    if (output) await page.screenshot({ path: path.join(output, `followups-${width}.png`), fullPage: true });
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  console.log("PASS: styled dashboard renders at desktop and mobile widths using synthetic data.");
+} finally { await browser.close(); }
