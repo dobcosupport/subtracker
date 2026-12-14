@@ -13,14 +13,15 @@ export default function DashboardFollowups({ page = false }: { page?: boolean })
   if (!profile.system_administrator && (!canAccessModule(profile.permissions, "followups")
     || !canAccessModule(profile.permissions, "contractors"))) return null;
   const permission = profile.permissions.find(item => item.module === "followups");
-  return <FollowupsQueue page={page} canAdd={profile.system_administrator || Boolean(permission?.can_add)} canEdit={profile.system_administrator || Boolean(permission?.can_edit)} />;
+  return <FollowupsQueue page={page} canAdd={profile.system_administrator || Boolean(permission?.can_add)} canEdit={profile.system_administrator || Boolean(permission?.can_edit)} canViewInsurance={profile.system_administrator || canAccessModule(profile.permissions, "insurance")} />;
 }
 
-function FollowupsQueue({ page, canAdd, canEdit }: { page: boolean; canAdd: boolean; canEdit: boolean }) {
+function FollowupsQueue({ page, canAdd, canEdit, canViewInsurance }: { page: boolean; canAdd: boolean; canEdit: boolean; canViewInsurance: boolean }) {
   const [open, setOpen] = useState(false);
   const [followups, setFollowups] = useState<DashboardFollowup[]>([]);
   const [loading, setLoading] = useState(true);
   const [identityAvailable, setIdentityAvailable] = useState(false);
+  const [insurancePolicyAvailable, setInsurancePolicyAvailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const request = useRef(0);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -35,6 +36,7 @@ function FollowupsQueue({ page, canAdd, canEdit }: { page: boolean; canAdd: bool
       } else {
         setFollowups(result.data);
         setIdentityAvailable(Boolean(result.identityAvailable));
+        setInsurancePolicyAvailable(Boolean(result.insurancePolicyAvailable));
         setError(null);
       }
     }, (reason: unknown) => {
@@ -76,7 +78,7 @@ function FollowupsQueue({ page, canAdd, canEdit }: { page: boolean; canAdd: bool
     };
   }, [open]);
 
-  if (page) return <Style3FollowupsQueue followups={followups} loading={loading} error={error} reload={reload} canAdd={canAdd} canEdit={canEdit} identityAvailable={identityAvailable} />;
+  if (page) return <Style3FollowupsQueue followups={followups} loading={loading} error={error} reload={reload} canAdd={canAdd} canEdit={canEdit} identityAvailable={identityAvailable} insurancePolicyAvailable={insurancePolicyAvailable} canViewInsurance={canViewInsurance} />;
 
   const contents = <div className="flex max-h-[90dvh] flex-col">
         <header className="flex shrink-0 items-center justify-between gap-4 border-b border-slate-200 px-5 py-4">

@@ -15,12 +15,13 @@ const source = fs.readFileSync(path.join(root, "services", "followups.ts"), "utf
 const followup = (id, status = "Open", contractorId = 17, date = "2026-10-01") => ({
   id, status, contractor_id: contractorId, followup_date: date, followup_method: "Email",
   compliance_record_id: 31, compliance_type_id: 4, insurance_item_key: null,
+  insurance_policy_id: null,
   priority: "Normal", created_by: "user-1", assigned_to: null,
   subject: `Follow-up ${id}`, notes: `Notes ${id}`, created_at: "2026-10-01T12:00:00Z",
   contractor: { company_name: `Company ${contractorId}` },
 });
 
-function serviceFixture(initial, metadataMissing = false) {
+function serviceFixture(initial, metadataMissing = false, policyMissing = false) {
   const rows = structuredClone(initial);
   const calls = [];
   let failAt = null;
@@ -36,6 +37,7 @@ function serviceFixture(initial, metadataMissing = false) {
     update(value) { this.updated = value; return this; }
     then(resolve, reject) {
       if (metadataMissing && this.columns?.includes("priority,")) return Promise.resolve({ data: null, error: { code: "42703", message: "column priority does not exist" } }).then(resolve, reject);
+      if (policyMissing && this.columns?.includes("insurance_policy_id,")) return Promise.resolve({ data: null, error: { code: "42703", message: "column insurance_policy_id does not exist" } }).then(resolve, reject);
       if (this.start === failAt) return Promise.resolve({ data: null, error: { message: "Synthetic read failure" } }).then(resolve, reject);
       if (this.inserted) rows.push({ id: 10000, created_at: "2026-10-01",
         ...Object.fromEntries(Object.entries(this.inserted).filter(([, value]) => value !== undefined)) });
@@ -129,6 +131,16 @@ test("dashboard reads remain available before the identity migration", async () 
   assert.doesNotMatch(fixture.calls[1].columns, /priority,/);
 });
 
+test("insurance policy fallback does not hide available identity fields", async () => {
+  const fixture = serviceFixture([followup(1)], false, true);
+  const result = await fixture.service.getAllDashboardFollowups();
+  assert.equal(result.error, null);
+  assert.equal(result.identityAvailable, true);
+  assert.equal(result.insurancePolicyAvailable, false);
+  assert.match(fixture.calls[1].columns, /priority,/);
+  assert.doesNotMatch(fixture.calls[1].columns, /insurance_policy_id,/);
+});
+
 test("COI is available as a follow-up association", () => {
   const loadedModule = { exports: {} };
   const source = fs.readFileSync(path.join(root, "src", "lib", "followup-related-item.ts"), "utf8");
@@ -195,7 +207,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     const add = new URLSearchParams(location.search).get("add") === "allowed";
     createRoot(document.getElementById("root")).render(React.createElement(SessionContext.Provider, {
       value: {system_administrator:false, permissions: [
-        {module:"contractors",can_view:true}, {module:"followups",can_view:allowed,can_edit:edit,can_add:add},
+        {module:"contractors",can_view:true}, {module:"insurance",can_view:true}, {module:"followups",can_view:allowed,can_edit:edit,can_add:add},
         {module:"projects",can_view:projectsAllowed}
       ]}
     }, page ? React.createElement(Followups, {page:true}) : React.createElement(Home)));
@@ -247,6 +259,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     export const getComplianceTypes = async () => ({data:[{id:4,compliance_name:"NJ PWC",active:true}],error:null});
     export const getComplianceHistoryForContractor = async id => ({data:[{id:31,contractor_id:id,compliance_type_id:4,compliance_name:"NJ PWC",registration_number:"123",active:true,is_current:true,expiration_date:null}],error:null});
   `);
+  const insurance = file("insurance.js", `export const getMycoiPolicies = async ids => ({data:[{id:51,contractor_id:ids[0],policy_line:"General Liability",expiration_date:"2027-01-01",active:true,is_current:true,vendor:{contractor_id:ids[0],active:true}}],error:null});`);
   let server;
   let browser;
   try {
@@ -269,6 +282,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
             "@/lib/followup-email": path.join(root, "src", "lib", "followup-email.ts"),
             "@/lib/followup-related-item": path.join(root, "src", "lib", "followup-related-item.ts"),
             "@/services/compliance": compliance,
+            "@/services/insurance": insurance,
             "@/lib/permissions": path.join(root, "src", "lib", "permissions.ts"),
             "@/services/dashboard": dashboard, "@/services/pwc-missing": pwc,
             "@/services/followups": path.join(root, "services", "followups.ts"),
@@ -492,12 +506,15 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     await creator.getByLabel("Contractor", { exact: true }).selectOption("17");
     await creator.getByRole("option", { name: "General Liability", exact: true }).waitFor({ state: "attached" });
     await creator.getByLabel("Related Item").selectOption("insurance:general_liability");
+    await creator.getByRole("option", { name: /Policy #51/ }).waitFor({ state: "attached" });
+    await creator.getByLabel("Specific Insurance Policy (Optional)").selectOption("51");
     await creator.getByLabel("Subject").fill("Synthetic new follow-up");
     await creator.getByRole("button", { name: "Create Follow-Up" }).click();
     await page.getByText("Synthetic new follow-up", { exact: true }).waitFor();
     assert.equal(rows.at(-1).contractor_id, 17);
     assert.equal(rows.at(-1).compliance_record_id, null);
     assert.equal(rows.at(-1).insurance_item_key, "general_liability");
+    assert.equal(rows.at(-1).insurance_policy_id, 51);
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();
