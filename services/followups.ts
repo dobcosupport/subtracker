@@ -65,6 +65,44 @@ export interface FollowupHistoryEntry {
   current_values: Record<string, unknown>;
 }
 
+export interface FollowupReminderSettings {
+  followup_id: number;
+  enabled: boolean;
+  recipients: "creator" | "assignee" | "both";
+  before_7_days: boolean;
+  before_3_days: boolean;
+  before_1_day: boolean;
+  on_due_date: boolean;
+  custom_date: string | null;
+}
+
+export interface FollowupReminderDelivery {
+  id: number;
+  recipient_id: string | null;
+  scheduled_date: string;
+  state: string;
+  recorded_at: string;
+  error_message: string | null;
+}
+
+export async function getFollowupReminders(id: number) {
+  const [settings, control, deliveries] = await Promise.all([
+    supabase.from("contractor_followup_reminder_settings").select("followup_id,enabled,recipients,before_7_days,before_3_days,before_1_day,on_due_date,custom_date").eq("followup_id", id).maybeSingle(),
+    supabase.from("contractor_followup_reminder_delivery_control").select("enabled").eq("singleton", true).single(),
+    supabase.from("contractor_followup_reminder_deliveries").select("id,recipient_id,scheduled_date,state,recorded_at,error_message").eq("followup_id", id).order("id", { ascending: false }).limit(100),
+  ]);
+  const error = settings.error ?? control.error ?? deliveries.error;
+  if (error || !control.data || typeof control.data.enabled !== "boolean" || !deliveries.data) return { data: null, error: { message: error?.message ?? "Unable to load reminder configuration." } };
+  return { data: { settings: settings.data as FollowupReminderSettings | null, deliveryEnabled: control.data.enabled as boolean,
+    deliveries: deliveries.data as FollowupReminderDelivery[] }, error: null };
+}
+
+export async function saveFollowupReminders(settings: FollowupReminderSettings) {
+  const { data, error } = await supabase.from("contractor_followup_reminder_settings")
+    .upsert(settings, { onConflict: "followup_id" }).select("followup_id").single();
+  return { error: error ? { message: error.message } : data ? null : { message: "Reminder settings were not saved." } };
+}
+
 export async function getFollowupHistory(id: number): Promise<{
   data: FollowupHistoryEntry[] | null;
   error: { message: string } | null;

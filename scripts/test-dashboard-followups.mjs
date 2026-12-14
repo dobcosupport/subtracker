@@ -211,7 +211,10 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
         ilike(field,value){request.search=value;return query},
         limit(value){request.limit=value;return query},
         insert(value){request.insert=value;return query},
+        upsert(value){request.upsert=value;return query},
         update(value){request.update=value;return query},
+        maybeSingle(){request.single=true;return query},
+        single(){request.single=true;return query},
         order(field,options){request.orders.push({field,...options});return query},
         range(start,end){request.start=start;request.end=end;return query},
         returns(){return query},
@@ -259,6 +262,9 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
             "@/lib/supabase": supabase,
             "@/lib/communication-compose-client": emailOrigins,
             "@/components/FollowupEmailSent": path.join(root, "src", "components", "FollowupEmailSent.tsx"),
+            "@/components/FollowupReminders": path.join(root, "src", "components", "FollowupReminders.tsx"),
+            "@/components/style3/style3.module.css": path.join(root, "src", "components", "style3", "style3.module.css"),
+            "@/components/style3/operations.module.css": path.join(root, "src", "components", "style3", "operations.module.css"),
             "@/components/ContractorCommunicationDetails": dynamic,
             "@/lib/followup-email": path.join(root, "src", "lib", "followup-email.ts"),
             "@/lib/followup-related-item": path.join(root, "src", "lib", "followup-related-item.ts"),
@@ -307,6 +313,8 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     let reads = 0;
     let projectReads = 0;
     let projectFailure = false;
+    let reminderSettings = null;
+    let reminderWrites = 0;
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       assert.equal(url.origin, origin, "no external or production requests");
@@ -315,6 +323,12 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
       const query = JSON.parse(url.searchParams.get("query"));
       if (query.table === "contractor_contacts") return route.fulfill({ json: { data: [], error: null } });
       if (query.table === "contractors") return route.fulfill({ json: { data: [{ id: 17, company_name: "Company 17" }], error: null } });
+      if (query.table === "contractor_followup_reminder_settings") {
+        if (query.upsert) { reminderSettings = query.upsert; reminderWrites++; }
+        return route.fulfill({ json: { data: reminderSettings, error: null } });
+      }
+      if (query.table === "contractor_followup_reminder_delivery_control") return route.fulfill({ json: { data: { enabled: false }, error: null } });
+      if (query.table === "contractor_followup_reminder_deliveries") return route.fulfill({ json: { data: [], error: null } });
       if (query.table === "contractor_followup_history") return route.fulfill({ json: { data: [{ id: 1, recorded_at: "2026-12-01T12:00:00Z", actor_id: "user-1", action: "UPDATE", previous_values: { notes: "Old note" }, current_values: { notes: "New note" } }], error: null } });
       if (query.table === "projects") {
         projectReads++;
@@ -420,6 +434,12 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     await historyDialog.getByText("View values").click();
     assert.match(await historyDialog.innerText(), /Old note.*New note/);
     await historyDialog.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "Reminders", exact: true }).first().click();
+    const reminderDialog = page.getByRole("dialog", { name: "Follow-Up Reminders" });
+    await reminderDialog.getByText("Automatic reminder delivery is disabled.").waitFor();
+    assert.equal(await reminderDialog.getByLabel("Enable reminders").isDisabled(), true);
+    assert.equal(reminderWrites, 0);
+    await reminderDialog.getByRole("button", { name: "Close" }).click();
     await page.goto(`${origin}/?page=followups&edit=allowed`);
     await page.getByText("Follow-up 1", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Edit", exact: true }).first().click();
@@ -444,6 +464,19 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     assert.equal(rows[0].compliance_type_id, 4);
     await page.getByRole("button", { name: "Show completed" }).click();
     await page.getByText("Updated subject", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Reminders", exact: true }).first().click();
+    await reminderDialog.getByText("Automatic reminder delivery is disabled.").waitFor();
+    await reminderDialog.getByLabel("Enable reminders").check();
+    await reminderDialog.getByLabel("Recipients").selectOption("both");
+    await reminderDialog.getByLabel("7 days before").check();
+    await reminderDialog.getByLabel("On due date").check();
+    await reminderDialog.getByRole("button", { name: "Save Reminders" }).click();
+    await reminderDialog.getByText("Reminder settings saved.").waitFor();
+    assert.equal(reminderSettings.recipients, "both");
+    assert.equal(reminderSettings.before_7_days, true);
+    assert.equal(reminderSettings.on_due_date, true);
+    assert.equal(reminderWrites, 1);
+    await reminderDialog.getByRole("button", { name: "Close" }).click();
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     await editor.getByLabel("Status").selectOption("Open");
     await editor.getByRole("button", { name: "Save Changes" }).click();

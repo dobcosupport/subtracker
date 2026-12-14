@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import FollowupEmailSent from "@/components/FollowupEmailSent";
+import FollowupReminders from "@/components/FollowupReminders";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createFollowup, followupMethods, followupStatuses, getFollowupHistory, searchFollowupContractors, updateFollowup, type DashboardFollowup, type FollowupHistoryEntry } from "@/services/followups";
 import { getComplianceHistoryForContractor, getComplianceTypes } from "@/services/compliance";
@@ -54,6 +55,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   const [users, setUsers] = useState<{ id: string; name: string; eligible: boolean }[]>([]);
   const [usersError, setUsersError] = useState<string | null>(null);
   const [historyId, setHistoryId] = useState<number | null>(null);
+  const [reminderId, setReminderId] = useState<number | null>(null);
   const [history, setHistory] = useState<FollowupHistoryEntry[] | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -174,7 +176,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
           </td><td className={styles.nowrap}>{row.followup_date || "No date"}</td>
             <td><FollowupEmailSent origin={row.email_origin} /></td>
             <td><span className={`${shared.badge} ${row.status === "Waiting Response" ? shared.yellow : shared.blue}`}>{row.status}</span></td>
-            <td><div className="flex flex-wrap gap-2">{canEdit ? <button type="button" className={styles.compactButton} onClick={() => { setSaveError(null); setEditing(row); }}>Edit</button> : null}{identityAvailable ? <button type="button" className={styles.compactButton} onClick={() => { setHistory(null); setHistoryError(null); setHistoryId(row.id); }}>History</button> : null}<Link prefetch={false} href={`/contractors/${row.contractor_id}`} className={styles.compactButton}>Open Company</Link></div></td>
+            <td><div className="flex flex-wrap gap-2">{canEdit ? <button type="button" className={styles.compactButton} onClick={() => { setSaveError(null); setEditing(row); }}>Edit</button> : null}{identityAvailable ? <><button type="button" className={styles.compactButton} onClick={() => { setHistory(null); setHistoryError(null); setHistoryId(row.id); }}>History</button><button type="button" className={styles.compactButton} onClick={() => setReminderId(row.id)}>Reminders</button></> : null}<Link prefetch={false} href={`/contractors/${row.contractor_id}`} className={styles.compactButton}>Open Company</Link></div></td>
           </tr>)}</tbody>
         </table></div>}
       {!unavailable && !showClosed ? <footer className={styles.queueFooter}><span>{undated ? `${undated} undated items remain in Open.` : "Dates use your local calendar day."}</span>
@@ -232,5 +234,6 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
         <div className="flex justify-end"><button className={styles.compactButton} type="button" onClick={() => setHistoryId(null)}>Close</button></div>
       </div>
     </dialog> : null}
+    {reminderId !== null ? <FollowupReminders followupId={reminderId} canEdit={canEdit} users={users} onClose={() => setReminderId(null)} /> : null}
   </>;
 }
