@@ -54,6 +54,11 @@ try {
       assert.equal(visible, true, "Edit action is visible without horizontal scrolling on desktop");
     }
     if (output) await page.screenshot({ path: path.join(output, `followups-${width}.png`), fullPage: true });
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Edit Follow-Up" });
+    await dialog.getByLabel("Subject").waitFor();
+    assert.equal(await dialog.getByLabel("Subject").inputValue(), "Request updated certificate");
+    if (output) await page.screenshot({ path: path.join(output, `followups-editor-${width}.png`), fullPage: true });
     assert.deepEqual(errors, []);
     await context.close();
   }
