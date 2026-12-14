@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { canAccessModule } from "@/lib/permissions";
-import { getOpenFollowups, type DashboardFollowup } from "@/services/followups";
+import { getAllDashboardFollowups, getOpenFollowups, type DashboardFollowup } from "@/services/followups";
 import { useSessionProfile } from "./SessionContext";
 import Style3FollowupsQueue from "./style3/Style3FollowupsQueue";
 import FollowupEmailSent from "./FollowupEmailSent";
@@ -25,7 +25,7 @@ function FollowupsQueue({ page, canEdit }: { page: boolean; canEdit: boolean }) 
 
   const refresh = useCallback(() => {
     const current = ++request.current;
-    return getOpenFollowups().then((result) => {
+    return (page ? getAllDashboardFollowups() : getOpenFollowups()).then((result) => {
       if (current !== request.current) return;
       if (result.error || !result.data) {
         setFollowups([]);
@@ -41,7 +41,7 @@ function FollowupsQueue({ page, canEdit }: { page: boolean; canEdit: boolean }) 
     }).finally(() => {
       if (current === request.current) setLoading(false);
     });
-  }, []);
+  }, [page]);
 
   const reload = useCallback(() => {
     setLoading(true);

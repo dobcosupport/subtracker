@@ -354,6 +354,15 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     assert.equal(rows[0].status, "Closed");
     assert.equal(rows[0].compliance_record_id, 31, "existing compliance association is preserved");
     assert.equal(rows[0].compliance_type_id, 4);
+    await page.getByRole("button", { name: "Show completed" }).click();
+    await page.getByText("Updated subject", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await editor.getByLabel("Status").selectOption("Open");
+    await editor.getByRole("button", { name: "Save Changes" }).click();
+    await page.getByText("No completed follow-ups.").waitFor();
+    assert.equal(rows[0].status, "Open", "a closed follow-up can be reopened without deleting its history");
+    await page.getByRole("button", { name: "Show open" }).click();
+    await page.getByText("Updated subject", { exact: true }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

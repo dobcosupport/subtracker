@@ -35,6 +35,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   canEdit: boolean;
 }) {
   const [filter, setFilter] = useState<FollowupQueueFilter>("open");
+  const [showClosed, setShowClosed] = useState(false);
   const [editing, setEditing] = useState<DashboardFollowup | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -49,8 +50,8 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   const today = useSyncExternalStore(subscribeDate, currentDate, serverDate);
   const unavailable = loading || error !== null || !today;
   const items = cards.map(item => ({ ...item, value: followups.filter(row => matchesFollowupFilter(row, item.key, today)).length }));
-  const rows = followups.filter(row => matchesFollowupFilter(row, filter, today));
-  const undated = followups.filter(row => !row.followup_date).length;
+  const rows = followups.filter(row => showClosed ? row.status === "Resolved" || row.status === "Closed" : matchesFollowupFilter(row, filter, today));
+  const undated = followups.filter(row => matchesFollowupFilter(row, "open", today) && !row.followup_date).length;
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!editing || !canEdit || saving) return;
@@ -71,18 +72,19 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
     finally { setSaving(false); }
   };
   return <>
-    <Style3SummaryCards label="Follow-up overview" items={items} selected={filter} onSelect={setFilter} unavailable={unavailable} />
+    <Style3SummaryCards label="Follow-up overview" items={items} selected={filter} onSelect={(value) => { setShowClosed(false); setFilter(value); }} unavailable={unavailable} />
     <section className={shared.surface} aria-labelledby="followups-queue-heading">
       <div className={styles.directoryHeader}><div>
-        <h2 id="followups-queue-heading" className={shared.heading}>Open Follow-Ups</h2>
-        <p className={shared.description}>Open and Waiting Response items, oldest follow-up date first.</p>
+        <h2 id="followups-queue-heading" className={shared.heading}>{showClosed ? "Completed Follow-Ups" : "Open Follow-Ups"}</h2>
+        <p className={shared.description}>{showClosed ? "Resolved and closed items." : "Open and Waiting Response items, oldest follow-up date first."}</p>
       </div><button type="button" className={styles.compactButton} disabled={loading} onClick={reload}>Refresh Follow-Ups</button></div>
-      <div className={styles.filterBar}><span aria-live="polite">{filterLabels[filter]}{!unavailable ? ` \u00b7 ${rows.length.toLocaleString()} items` : ""}</span>
-        {filter !== "open" ? <button type="button" className={styles.compactButton} onClick={() => setFilter("open")}>Show all open</button> : null}
+      <div className={styles.filterBar}><span aria-live="polite">{showClosed ? "Completed follow-ups" : filterLabels[filter]}{!unavailable ? ` \u00b7 ${rows.length.toLocaleString()} items` : ""}</span>
+        <button type="button" className={styles.compactButton} onClick={() => { setShowClosed(!showClosed); setFilter("open"); }}>{showClosed ? "Show open" : "Show completed"}</button>
+        {!showClosed && filter !== "open" ? <button type="button" className={styles.compactButton} onClick={() => setFilter("open")}>Show all open</button> : null}
       </div>
       {error ? <p role="alert" className={`${shared.empty} ${shared.error}`}>{error}</p>
         : loading ? <p role="status" className={shared.empty}>Loading open follow-ups...</p>
-        : !rows.length ? <p className={shared.empty}>{filter === "open" ? "No open follow-ups." : "No follow-ups in this view."}</p>
+        : !rows.length ? <p className={shared.empty}>{showClosed ? "No completed follow-ups." : filter === "open" ? "No open follow-ups." : "No follow-ups in this view."}</p>
         : <div className={styles.tableScroll}><table className={`${shared.operationalTable} ${styles.table} ${styles.queue}`} aria-label="Follow-up work queue">
           <thead><tr>{["Company Name", "Follow-Up Item", "Follow-Up Date", "Email Sent", "Status", "Company"].map(label =>
             <th scope="col" key={label}>{label}</th>)}</tr></thead>
@@ -98,7 +100,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
             <td><div className="flex flex-wrap gap-2">{canEdit ? <button type="button" className={styles.compactButton} onClick={() => { setSaveError(null); setEditing(row); }}>Edit</button> : null}<Link prefetch={false} href={`/contractors/${row.contractor_id}`} className={styles.compactButton}>Open Company</Link></div></td>
           </tr>)}</tbody>
         </table></div>}
-      {!unavailable ? <footer className={styles.queueFooter}><span>{undated ? `${undated} undated items remain in Open.` : "Dates use your local calendar day."}</span>
+      {!unavailable && !showClosed ? <footer className={styles.queueFooter}><span>{undated ? `${undated} undated items remain in Open.` : "Dates use your local calendar day."}</span>
       </footer> : null}
     </section>
     {editing ? <dialog ref={dialog} aria-labelledby="followup-edit-title" onCancel={(event) => { if (saving) event.preventDefault(); else setEditing(null); }} className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-lg border border-slate-200 p-0 shadow-xl backdrop:bg-slate-900/40">

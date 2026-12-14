@@ -23,7 +23,7 @@ async function withEmailOrigins<T extends { id: number }>(rows: T[]) {
   }
 }
 
-export async function getOpenFollowups(): Promise<{
+async function getDashboardFollowups(includeClosed: boolean): Promise<{
   data: DashboardFollowup[] | null;
   error: { message: string } | null;
 }> {
@@ -32,7 +32,7 @@ export async function getOpenFollowups(): Promise<{
     const { data, error } = await supabase
       .from("contractor_followups")
       .select("id,contractor_id,followup_date,followup_method,compliance_record_id,compliance_type_id,insurance_item_key,subject,notes,status,created_at,contractor:contractors!inner(company_name)")
-      .in("status", ["Open", "Waiting Response"])
+      .in("status", includeClosed ? ["Open", "Waiting Response", "Resolved", "Closed"] : ["Open", "Waiting Response"])
       .order("followup_date", { ascending: true, nullsFirst: false })
       .order("created_at", { ascending: true })
       .order("id", { ascending: true })
@@ -44,6 +44,9 @@ export async function getOpenFollowups(): Promise<{
     if (data.length < 500) return withEmailOrigins(followups);
   }
 }
+
+export const getOpenFollowups = () => getDashboardFollowups(false);
+export const getAllDashboardFollowups = () => getDashboardFollowups(true);
 
 export async function getFollowups(): Promise<{
   data: ContractorFollowup[] | null;
