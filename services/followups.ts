@@ -5,7 +5,7 @@ import type { ContractorFollowup, FollowupMethod, FollowupStatus } from "@/types
 
 export type DashboardFollowup = Pick<ContractorFollowup,
   "id" | "contractor_id" | "followup_date" | "followup_method" | "compliance_record_id" | "compliance_type_id" | "insurance_item_key" | "insurance_policy_id" | "subject" | "notes" | "status" | "created_at" | "email_origin" | "priority" | "created_by" | "assigned_to"
-> & { contractor: { company_name: string } };
+> & { contractor: { company_name: string }; reminder_status?: "Configured" | "Off" | "Unavailable" };
 
 async function withEmailOrigins<T extends { id: number }>(rows: T[]) {
   try {
@@ -21,6 +21,24 @@ async function withEmailOrigins<T extends { id: number }>(rows: T[]) {
   } catch (error) {
     return { data: null, error: { message: error instanceof Error ? error.message : "Unable to load Follow-Up Email Sent." } };
   }
+}
+
+async function withReminderStatus(rows: DashboardFollowup[]) {
+  const statuses = new Map<number, boolean>();
+  for (let start = 0; start < rows.length; start += 200) {
+    const batch = rows.slice(start, start + 200);
+    const { data, error } = await supabase.from("contractor_followup_reminder_settings")
+      .select("followup_id,enabled").in("followup_id", batch.map(row => row.id));
+    if (error && ["42P01", "PGRST205"].includes(error.code)) {
+      return { data: rows.map(row => ({ ...row, reminder_status: "Unavailable" as const })), error: null };
+    }
+    if (error || !data) return { data: null, error: { message: error?.message ?? "Unable to load Follow-Up reminder status." } };
+    for (const setting of data) {
+      if (typeof setting.followup_id !== "number" || typeof setting.enabled !== "boolean") return { data: null, error: { message: "Invalid Follow-Up reminder status." } };
+      statuses.set(setting.followup_id, setting.enabled);
+    }
+  }
+  return { data: rows.map(row => ({ ...row, reminder_status: statuses.get(row.id) ? "Configured" as const : "Off" as const })), error: null };
 }
 
 async function getDashboardFollowups(includeClosed: boolean): Promise<{
@@ -57,7 +75,11 @@ async function getDashboardFollowups(includeClosed: boolean): Promise<{
     if (error) return { data: null, error: { message: error.message } };
     if (!data) return { data: null, error: { message: "Unable to load open follow-ups." } };
     followups.push(...data);
-    if (data.length < 500) return { ...await withEmailOrigins(followups), identityAvailable, insurancePolicyAvailable };
+    if (data.length < 500) {
+      const enriched = await withEmailOrigins(followups);
+      if (enriched.error || !enriched.data || !includeClosed) return { ...enriched, identityAvailable, insurancePolicyAvailable };
+      return { ...await withReminderStatus(enriched.data), identityAvailable, insurancePolicyAvailable };
+    }
   }
 }
 

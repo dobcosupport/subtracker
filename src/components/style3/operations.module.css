@@ -29,7 +29,7 @@
 .numeric { font-variant-numeric: tabular-nums; text-align: right; }
 .nowrap { white-space: nowrap; }
 .queue { min-width: 850px; table-layout: fixed; }
-.queue th:nth-child(1) { width: 18%; }.queue th:nth-child(2) { width: 29%; }.queue th:nth-child(3) { width: 14%; }.queue th:nth-child(4) { width: 11%; }.queue th:nth-child(5) { width: 11%; }.queue th:nth-child(6) { width: 17%; }
+.queue th:nth-child(1) { width: 16%; }.queue th:nth-child(2) { width: 25%; }.queue th:nth-child(3) { width: 12%; }.queue th:nth-child(4) { width: 10%; }.queue th:nth-child(5) { width: 10%; }.queue th:nth-child(6) { width: 10%; }.queue th:nth-child(7) { width: 17%; }
 .queue td { vertical-align: top; overflow-wrap: anywhere; }
 .subject { color: #123263; font-weight: 600; line-height: 1.5; }
 .notes { margin-top: 4px; color: #6580a6; white-space: pre-wrap; line-height: 1.5; }

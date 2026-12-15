@@ -21,7 +21,7 @@ const followup = (id, status = "Open", contractorId = 17, date = "2026-10-01") =
   contractor: { company_name: `Company ${contractorId}` },
 });
 
-function serviceFixture(initial, metadataMissing = false, policyMissing = false) {
+function serviceFixture(initial, metadataMissing = false, policyMissing = false, reminderMissing = false) {
   const rows = structuredClone(initial);
   const calls = [];
   let failAt = null;
@@ -38,6 +38,7 @@ function serviceFixture(initial, metadataMissing = false, policyMissing = false)
     then(resolve, reject) {
       if (metadataMissing && this.columns?.includes("priority,")) return Promise.resolve({ data: null, error: { code: "42703", message: "column priority does not exist" } }).then(resolve, reject);
       if (policyMissing && this.columns?.includes("insurance_policy_id,")) return Promise.resolve({ data: null, error: { code: "42703", message: "column insurance_policy_id does not exist" } }).then(resolve, reject);
+      if (reminderMissing && this.table === "contractor_followup_reminder_settings") return Promise.resolve({ data: null, error: { code: "PGRST205", message: "table unavailable" } }).then(resolve, reject);
       if (this.start === failAt) return Promise.resolve({ data: null, error: { message: "Synthetic read failure" } }).then(resolve, reject);
       if (this.inserted) rows.push({ id: 10000, created_at: "2026-10-01",
         ...Object.fromEntries(Object.entries(this.inserted).filter(([, value]) => value !== undefined)) });
@@ -127,7 +128,7 @@ test("dashboard reads remain available before the identity migration", async () 
   assert.equal(result.error, null);
   assert.equal(result.identityAvailable, false);
   assert.equal(result.data[0].id, 1);
-  assert.equal(fixture.calls.length, 2);
+  assert.equal(fixture.calls.length, 3);
   assert.doesNotMatch(fixture.calls[1].columns, /priority,/);
 });
 
@@ -139,6 +140,12 @@ test("insurance policy fallback does not hide available identity fields", async 
   assert.equal(result.insurancePolicyAvailable, false);
   assert.match(fixture.calls[1].columns, /priority,/);
   assert.doesNotMatch(fixture.calls[1].columns, /insurance_policy_id,/);
+});
+
+test("missing reminder migration is shown as unavailable, not off", async () => {
+  const result = await serviceFixture([followup(1)], false, false, true).service.getAllDashboardFollowups();
+  assert.equal(result.error, null);
+  assert.equal(result.data[0].reminder_status, "Unavailable");
 });
 
 test("COI is available as a follow-up association", () => {
@@ -341,7 +348,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
       if (query.table === "contractors") return route.fulfill({ json: { data: [{ id: 17, company_name: "Company 17" }], error: null } });
       if (query.table === "contractor_followup_reminder_settings") {
         if (query.upsert) { reminderSettings = query.upsert; reminderWrites++; }
-        return route.fulfill({ json: { data: reminderSettings, error: null } });
+        return route.fulfill({ json: { data: query.single ? reminderSettings : reminderSettings ? [reminderSettings] : [], error: null } });
       }
       if (query.table === "contractor_followup_reminder_delivery_control") return route.fulfill({ json: { data: { enabled: false }, error: null } });
       if (query.table === "contractor_followup_reminder_deliveries") return route.fulfill({ json: { data: [], error: null } });
@@ -442,6 +449,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     rows = [followup(1), followup(2, "Waiting Response")];
     await page.goto(`${origin}/?page=followups`);
     await page.getByText("Follow-up 1", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("cell", { name: "Off", exact: true }).count(), 2);
     assert.equal(await page.getByRole("button", { name: "Edit", exact: true }).count(), 0, "view access alone does not permit editing");
     assert.equal(await page.getByRole("button", { name: "Add Follow-Up" }).count(), 0, "view access alone does not permit creation");
     await page.getByRole("button", { name: "History", exact: true }).first().click();
@@ -493,6 +501,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     assert.equal(reminderSettings.on_due_date, true);
     assert.equal(reminderWrites, 1);
     await reminderDialog.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("cell", { name: "Configured", exact: true }).waitFor();
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     await editor.getByLabel("Status").selectOption("Open");
     await editor.getByRole("button", { name: "Save Changes" }).click();
