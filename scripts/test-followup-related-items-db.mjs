@@ -182,11 +182,31 @@ const functionSql = (source, name) => {
       CREATE TABLE microsoft_email_connection_state(channel text,settings_revision integer,authentication_status text,delivery_status text);
       CREATE TABLE dobco_contacts(email text,is_active boolean,receives_internal_email boolean);
       CREATE TABLE contractor_contacts(email text,is_active boolean,receives_compliance_email boolean);
-      ALTER TABLE contractors ADD COLUMN company_name text NOT NULL DEFAULT 'Synthetic';
-      CREATE FUNCTION followup_expiration_source_current(integer) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
+      ALTER TABLE contractors ADD COLUMN active boolean NOT NULL DEFAULT true,
+        ADD COLUMN material_vendor_only boolean NOT NULL DEFAULT false, ADD COLUMN company_name text NOT NULL DEFAULT 'Synthetic';
+      ALTER TABLE compliance_types ADD COLUMN requires_expiration boolean NOT NULL DEFAULT true;
+      ALTER TABLE compliance_records ADD COLUMN is_current boolean NOT NULL DEFAULT true, ADD COLUMN expiration_date date;
+      CREATE TABLE mycoi_vendor_mappings(id integer PRIMARY KEY,contractor_id integer,active boolean);
+      CREATE TABLE projects(id integer PRIMARY KEY,status text,public_works boolean);
+      CREATE TABLE contractor_projects(contractor_id integer,project_id integer,active boolean);
+      INSERT INTO projects VALUES(1,'Active',true);
+      INSERT INTO contractor_projects VALUES(8,1,true);
+      CREATE TABLE mycoi_policies(id integer PRIMARY KEY,contractor_id integer,vendor_mapping_id integer,
+        policy_line_key text,expiration_date date,active boolean,is_current boolean);
+      CREATE FUNCTION nj_pwc_daily_contractor_eligible(integer) RETURNS boolean LANGUAGE sql AS $$ SELECT $1=8 $$;
+      CREATE FUNCTION nj_pwc_assignment_qualifies(boolean,text,boolean,boolean,text,boolean) RETURNS boolean LANGUAGE sql
+        AS $$ SELECT $1 AND NOT $3 AND $4 AND $5='Active' AND $6 $$;
+      INSERT INTO contractors(id,material_vendor_only) VALUES(10,true);
+      INSERT INTO compliance_records(id,contractor_id,compliance_type_id,active,expiration_date)
+      VALUES(201,9,6,true,'2027-03-31'),(202,10,6,true,'2027-03-31');
+      UPDATE compliance_records SET expiration_date='2027-03-31' WHERE id IN (101,200);
+      INSERT INTO mycoi_vendor_mappings VALUES(1,8,true),(2,10,true);
+      INSERT INTO mycoi_policies VALUES(501,8,1,'workers compensation','2027-03-31',true,true),
+        (502,10,2,'general liability','2027-03-31',true,true);
       INSERT INTO communication_channel_settings VALUES('email',1,true,true,true,'microsoft_365','sender@example.invalid');
       INSERT INTO microsoft_email_connection_state VALUES('email',1,'Verified','Accepted by Graph');
     `);
+    await db.exec(read("supabase\\20261228_followup_expiration_generation.sql"));
     await db.exec(read("supabase\\20261229_followup_internal_reminder_delivery.sql"));
     const claim = async () => (await db.query("SELECT claim_followup_internal_reminders(1,1) AS reservations")).rows[0].reservations;
     assert.deepEqual(await claim(), [], "disabled delivery never reserves reminders");
@@ -260,31 +280,6 @@ const functionSql = (source, name) => {
     await assert.rejects(db.query("SELECT claim_followup_internal_reminders(1,1)"), /permission denied/);
     await db.exec("ROLLBACK");
     console.log("PASS: disabled reminder delivery, user-account eligibility, opt-outs, reservations and terminal outcomes");
-    await db.exec("DROP FUNCTION followup_expiration_source_current(integer)");
-    await db.exec(`
-      ALTER TABLE contractors ADD COLUMN active boolean NOT NULL DEFAULT true,
-        ADD COLUMN material_vendor_only boolean NOT NULL DEFAULT false;
-      ALTER TABLE compliance_types ADD COLUMN requires_expiration boolean NOT NULL DEFAULT true;
-      ALTER TABLE compliance_records ADD COLUMN is_current boolean NOT NULL DEFAULT true, ADD COLUMN expiration_date date;
-      CREATE TABLE mycoi_vendor_mappings(id integer PRIMARY KEY,contractor_id integer,active boolean);
-      CREATE TABLE projects(id integer PRIMARY KEY,status text,public_works boolean);
-      CREATE TABLE contractor_projects(contractor_id integer,project_id integer,active boolean);
-      INSERT INTO projects VALUES(1,'Active',true);
-      INSERT INTO contractor_projects VALUES(8,1,true);
-      CREATE TABLE mycoi_policies(id integer PRIMARY KEY,contractor_id integer,vendor_mapping_id integer,
-        policy_line_key text,expiration_date date,active boolean,is_current boolean);
-      CREATE FUNCTION nj_pwc_daily_contractor_eligible(integer) RETURNS boolean LANGUAGE sql AS $$ SELECT $1=8 $$;
-      CREATE FUNCTION nj_pwc_assignment_qualifies(boolean,text,boolean,boolean,text,boolean) RETURNS boolean LANGUAGE sql
-        AS $$ SELECT $1 AND NOT $3 AND $4 AND $5='Active' AND $6 $$;
-      INSERT INTO contractors(id,material_vendor_only) VALUES(10,true);
-      INSERT INTO compliance_records(id,contractor_id,compliance_type_id,active,expiration_date)
-      VALUES(201,9,6,true,'2027-03-31'),(202,10,6,true,'2027-03-31');
-      UPDATE compliance_records SET expiration_date='2027-03-31' WHERE id IN (101,200);
-      INSERT INTO mycoi_vendor_mappings VALUES(1,8,true),(2,10,true);
-      INSERT INTO mycoi_policies VALUES(501,8,1,'workers compensation','2027-03-31',true,true),
-        (502,10,2,'general liability','2027-03-31',true,true);
-    `);
-    await db.exec(read("supabase\\20261228_followup_expiration_generation.sql"));
     const generate = async date => (await db.query("SELECT generate_expiration_followups($1::date) AS count", [date])).rows[0].count;
     assert.equal(await generate("2026-12-31"), 0, "generation is disabled by default");
     await db.exec("UPDATE followup_expiration_generation_control SET enabled=true");
