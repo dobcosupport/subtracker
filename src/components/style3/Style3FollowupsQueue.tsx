@@ -211,7 +211,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
         : loading ? <p role="status" className={shared.empty}>Loading open follow-ups...</p>
         : !rows.length ? <p className={shared.empty}>{showClosed ? "No completed follow-ups." : filter === "open" ? "No open follow-ups." : "No follow-ups in this view."}</p>
         : <div className={styles.tableScroll}><table className={`${shared.operationalTable} ${styles.table} ${styles.queue}`} aria-label="Follow-up work queue">
-          <thead><tr>{["Company Name", "Follow-Up Item", "Related Item", "Follow-Up Date", "Email Sent", "Reminders", "Status", "Actions"].map(label =>
+          <thead><tr>{["Company Name", "Follow-Up Item", "Related Item", "Follow-Up Date", "Email Sent", "Reminders", "Priority", "Assigned To", "Created By", "Status", "Actions"].map(label =>
             <th scope="col" key={label}>{label}</th>)}</tr></thead>
           <tbody>{rows.map(row => <tr key={row.id} id={`followup-${row.id}`} tabIndex={-1} className={linkedFollowup === row.id ? "bg-blue-50" : undefined}><td>{row.contractor.company_name}</td><td>
             {row.subject.length > 160 ? <details className={styles.details}><summary>{row.subject.slice(0, 157)}...</summary><p className={styles.subject}>{row.subject}</p></details>
@@ -219,10 +219,12 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
             {row.notes ? row.notes.length > 180 || row.notes.split("\n").length > 3
               ? <details className={styles.details}><summary>View follow-up details</summary><p className={styles.notes}>{row.notes}</p></details>
               : <p className={styles.notes}>{row.notes}</p> : null}
-            {identityAvailable ? <p className={styles.notes}>Priority: {row.priority ?? "Unknown"} | Created By: {users.find(user => user.id === row.created_by)?.name ?? "Unknown"} | Assigned To: {row.assigned_to ? users.find(user => user.id === row.assigned_to)?.name ?? "Unavailable user" : "Unassigned"}</p> : null}
           </td><td>{relatedLabel(row)}</td><td className={styles.nowrap}>{row.followup_date || "No date"}</td>
             <td><FollowupEmailSent origin={row.email_origin} /></td>
             <td>{row.reminder_status ?? "Unavailable"}</td>
+            <td>{identityAvailable ? row.priority ?? "Unknown" : "Unavailable"}</td>
+            <td>{identityAvailable ? row.assigned_to ? users.find(user => user.id === row.assigned_to)?.name ?? "Unavailable user" : "Unassigned" : "Unavailable"}</td>
+            <td>{identityAvailable ? users.find(user => user.id === row.created_by)?.name ?? "Unknown" : "Unavailable"}</td>
             <td><span className={`${shared.badge} ${row.status === "Waiting Response" ? shared.yellow : shared.blue}`}>{row.status}</span></td>
             <td><div className="flex flex-wrap gap-2">{canEdit ? <button type="button" className={styles.compactButton} onClick={() => { setSaveError(null); setEditing(row); }}>Edit</button> : null}{identityAvailable ? <><button type="button" className={styles.compactButton} onClick={() => { setHistory(null); setHistoryError(null); setHistoryId(row.id); }}>History</button><button type="button" className={styles.compactButton} onClick={() => setReminderId(row.id)}>Reminders</button></> : null}<Link prefetch={false} href={`/contractors/${row.contractor_id}`} className={styles.compactButton}>Open Company</Link></div></td>
           </tr>)}</tbody>

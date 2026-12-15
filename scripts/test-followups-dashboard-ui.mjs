@@ -39,7 +39,7 @@ try {
       assert.ok(["GET", "HEAD"].includes(request.method()), "Mutations are blocked");
       if (url.pathname === "/auth/v1/user") return route.fulfill({ json: user });
       const table = url.pathname.split("/").at(-1);
-      if (table === "contractor_followup_reminder_settings") return route.fulfill({ json: null });
+      if (table === "contractor_followup_reminder_settings") return route.fulfill({ json: url.searchParams.get("select") === "followup_id,enabled" ? [] : null });
       if (table === "contractor_followup_reminder_delivery_control") return route.fulfill({ json: { enabled: false } });
       return route.fulfill({ json: table === "contractor_followups" ? followups : [] });
     });
@@ -48,7 +48,9 @@ try {
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(`${app}/followups`, { waitUntil: "domcontentloaded" });
     await page.getByText("Request updated certificate", { exact: true }).waitFor({ timeout: 30000 });
-    await page.getByText(/Priority: High.*Created By: Example Admin.*Assigned To: Example Admin/).waitFor();
+    await page.getByRole("cell", { name: "Off", exact: true }).waitFor();
+    await page.getByRole("cell", { name: "High", exact: true }).waitFor();
+    assert.equal(await page.getByRole("cell", { name: "Example Admin", exact: true }).count(), 2);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `Horizontal overflow at ${width}px`);
     if (width > 900) {
       const visible = await page.getByRole("button", { name: "Edit", exact: true }).evaluate(element => {
