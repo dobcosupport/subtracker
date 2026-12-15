@@ -53,6 +53,32 @@ CREATE POLICY followup_expiration_control_view ON public.followup_expiration_gen
 CREATE POLICY followup_expiration_history_view ON public.followup_expiration_generation_history
     FOR SELECT TO authenticated USING (public.user_has_module_permission('followups', 'view'));
 
+CREATE FUNCTION public.followup_expiration_source_current(p_followup INTEGER)
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT NOT EXISTS (
+        SELECT 1 FROM public.followup_expiration_generation_history h WHERE h.followup_id = p_followup AND (
+            h.superseded_at IS NOT NULL
+                        OR NOT EXISTS (SELECT 1 FROM public.contractor_followups f WHERE f.id = h.followup_id
+                                AND ((h.compliance_record_id IS NOT NULL AND f.compliance_record_id = h.compliance_record_id AND f.insurance_policy_id IS NULL)
+                                    OR (h.insurance_policy_id IS NOT NULL AND f.insurance_policy_id = h.insurance_policy_id AND f.compliance_record_id IS NULL)))
+            OR (h.compliance_record_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM public.compliance_records r JOIN public.contractors c ON c.id = r.contractor_id
+                JOIN public.compliance_types ct ON ct.id = r.compliance_type_id
+                WHERE r.id = h.compliance_record_id AND r.active AND r.is_current AND r.expiration_date = h.expiration_date
+                  AND c.active AND c.material_vendor_only IS FALSE AND ct.active AND ct.requires_expiration
+                  AND upper(btrim(ct.compliance_name)) NOT IN ('NJ BRC', 'NY BRC')
+                  AND (upper(btrim(ct.compliance_name)) <> 'NJ PWC' OR public.nj_pwc_daily_contractor_eligible(c.id))))
+            OR (h.insurance_policy_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM public.mycoi_policies p JOIN public.contractors c ON c.id = p.contractor_id
+                JOIN public.mycoi_vendor_mappings v ON v.id = p.vendor_mapping_id AND v.contractor_id = c.id
+                WHERE p.id = h.insurance_policy_id AND p.active AND p.is_current AND p.expiration_date = h.expiration_date
+                  AND c.active AND c.material_vendor_only IS FALSE AND v.active
+                  AND p.policy_line_key IN ('general liability', 'workers compensation')))
+        )
+    );
+$$;
+REVOKE ALL ON FUNCTION public.followup_expiration_source_current(INTEGER) FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE FUNCTION public.generate_expiration_followups(p_as_of DATE DEFAULT CURRENT_DATE)
 RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE item RECORD; new_followup INTEGER; generated INTEGER := 0; is_enabled BOOLEAN;

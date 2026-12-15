@@ -25,7 +25,8 @@ BEGIN
         FROM public.contractor_followups f
         CROSS JOIN LATERAL public.preview_followup_internal_reminders(f.id) candidate
         JOIN public.user_profiles u ON u.auth_user_id = candidate.recipient_id
-        WHERE candidate.scheduled_date = (now() AT TIME ZONE 'America/New_York')::date AND f.status IN ('Open', 'Waiting Response')
+                WHERE candidate.scheduled_date = (now() AT TIME ZONE 'America/New_York')::date AND f.status IN ('Open', 'Waiting Response')
+                    AND public.followup_expiration_source_current(f.id)
           AND u.status = 'Active' AND u.email ~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
                     AND (u.system_administrator OR (EXISTS (SELECT 1 FROM public.role_permissions r
                         WHERE r.role = u.role AND r.module = 'followups' AND r.can_view)
@@ -92,6 +93,7 @@ BEGIN
              OR NOT EXISTS (SELECT 1 FROM public.microsoft_email_connection_state WHERE channel = 'email'
                  AND settings_revision = settings.revision AND authentication_status = 'Verified' AND delivery_status = 'Accepted by Graph')
              OR item.id IS NULL OR item.status NOT IN ('Open', 'Waiting Response') OR item.followup_date IS DISTINCT FROM delivery.due_date_snapshot
+            OR NOT public.followup_expiration_source_current(item.id)
              OR delivery.scheduled_date IS DISTINCT FROM (now() AT TIME ZONE 'America/New_York')::date
              OR recipient.auth_user_id IS NULL OR recipient.status <> 'Active' OR recipient.email IS DISTINCT FROM p_recipient
              OR NOT (recipient.system_administrator OR (EXISTS (SELECT 1 FROM public.role_permissions r

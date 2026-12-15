@@ -183,6 +183,7 @@ const functionSql = (source, name) => {
       CREATE TABLE dobco_contacts(email text,is_active boolean,receives_internal_email boolean);
       CREATE TABLE contractor_contacts(email text,is_active boolean,receives_compliance_email boolean);
       ALTER TABLE contractors ADD COLUMN company_name text NOT NULL DEFAULT 'Synthetic';
+      CREATE FUNCTION followup_expiration_source_current(integer) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
       INSERT INTO communication_channel_settings VALUES('email',1,true,true,true,'microsoft_365','sender@example.invalid');
       INSERT INTO microsoft_email_connection_state VALUES('email',1,'Verified','Accepted by Graph');
     `);
@@ -259,6 +260,7 @@ const functionSql = (source, name) => {
     await assert.rejects(db.query("SELECT claim_followup_internal_reminders(1,1)"), /permission denied/);
     await db.exec("ROLLBACK");
     console.log("PASS: disabled reminder delivery, user-account eligibility, opt-outs, reservations and terminal outcomes");
+    await db.exec("DROP FUNCTION followup_expiration_source_current(integer)");
     await db.exec(`
       ALTER TABLE contractors ADD COLUMN active boolean NOT NULL DEFAULT true,
         ADD COLUMN material_vendor_only boolean NOT NULL DEFAULT false;
@@ -293,6 +295,21 @@ const functionSql = (source, name) => {
     let generated = (await db.query("SELECT compliance_record_id,insurance_policy_id,interval_days,superseded_at FROM followup_expiration_generation_history ORDER BY id")).rows;
     assert.deepEqual(generated.map(row => row.interval_days), [90, 90, 60, 60, 30, 30]);
     assert.ok(generated.every(row => row.compliance_record_id === 101 || row.insurance_policy_id === 501));
+    const generatedId = (await db.query("SELECT followup_id FROM followup_expiration_generation_history WHERE compliance_record_id=101 AND interval_days=90")).rows[0].followup_id;
+    await db.exec("BEGIN");
+    await db.query("UPDATE contractor_followups SET assigned_to=$1 WHERE id=$2", ["00000000-0000-0000-0000-000000000001", generatedId]);
+    await db.query("INSERT INTO contractor_followup_reminder_settings(followup_id,enabled,recipients,custom_date) VALUES($1,true,'assignee',(now() AT TIME ZONE 'America/New_York')::date)", [generatedId]);
+    await db.exec("UPDATE contractor_followup_reminder_delivery_control SET enabled=true");
+    reservations = await claim();
+    assert.equal(reservations.length, 1);
+    await db.exec("UPDATE compliance_records SET expiration_date='2027-04-30' WHERE id=101");
+    assert.equal((await db.query("SELECT confirm_followup_internal_reminder($1,$2,1) AS allowed", [reservations[0].token, reservations[0].recipient])).rows[0].allowed, false, "changed expiration cancels a reserved reminder before delivery");
+    assert.deepEqual(await claim(), [], "changed expiration prevents new stale reminders before regeneration");
+    await db.exec("ROLLBACK");
+    await db.exec("BEGIN");
+    await db.query("UPDATE contractor_followups SET compliance_record_id=NULL,compliance_type_id=NULL WHERE id=$1", [generatedId]);
+    assert.equal((await db.query("SELECT followup_expiration_source_current($1) AS current", [generatedId])).rows[0].current, false, "changed associations invalidate generated-source reminders");
+    await db.exec("ROLLBACK");
     await db.exec("UPDATE compliance_records SET expiration_date='2027-04-30' WHERE id=101");
     assert.equal(await generate("2027-01-30"), 1, "a changed expiration starts a new eligible cycle");
     generated = (await db.query("SELECT compliance_record_id,expiration_date,superseded_at FROM followup_expiration_generation_history ORDER BY id")).rows;
