@@ -25,11 +25,11 @@ const item = { token, recipient: "user@example.invalid", followup_id: 7, contrac
   subject: "Test <subject>", due_date: "2027-01-08", status: "Open" };
 function fixture(env = {}) {
   const calls = [], sent = [], pending = [];
-  let sendError = null, finishError = null;
+  let sendError = null, finishError = null, confirmation = true;
   const admin = { rpc: async (name, args) => {
     calls.push({ name, args });
     return name === "claim_followup_internal_reminders" ? { data: pending.splice(0, 1), error: null }
-      : name === "confirm_followup_internal_reminder" ? { data: true, error: null }
+      : name === "confirm_followup_internal_reminder" ? { data: confirmation, error: null }
         : { data: null, error: finishError };
   } };
   const processor = load("src/lib/server-followup-reminder-delivery.ts", {
@@ -39,7 +39,7 @@ function fixture(env = {}) {
       sent.push(message); if (sendError) throw sendError;
     } },
   }, env);
-  return { admin, processor, calls, sent, pending, failSend: error => { sendError = error; }, failFinish: error => { finishError = error; } };
+  return { admin, processor, calls, sent, pending, failSend: error => { sendError = error; }, failFinish: error => { finishError = error; }, cancel: () => { confirmation = false; } };
 }
 
 test("delivery is disabled by default and rejects invalid application origins before claiming", async () => {
@@ -109,4 +109,13 @@ test("expiration trigger is separately authenticated and disabled before any dat
   env.FOLLOWUP_EXPIRATION_ENABLED = "true";
   assert.equal((await (await route.GET(request())).json()).generated, 2);
   assert.equal(clients, 1);
+});
+
+test("cancelled eligibility never calls the email provider", async () => {
+  const instance = fixture({ FOLLOWUP_REMINDER_ENABLED: "true", FOLLOWUP_REMINDER_APP_ORIGIN: "https://example.invalid" });
+  instance.pending.push(item);
+  instance.cancel();
+  assert.equal((await instance.processor.processFollowupReminders(instance.admin)).cancelled, 1);
+  assert.equal(instance.sent.length, 0);
+  assert.equal(instance.calls.filter(call => call.name === "finish_followup_internal_reminder").length, 0);
 });
