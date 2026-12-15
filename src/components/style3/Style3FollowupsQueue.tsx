@@ -64,10 +64,34 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   const [reminderId, setReminderId] = useState<number | null>(null);
   const [history, setHistory] = useState<FollowupHistoryEntry[] | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [linkedFollowup, setLinkedFollowup] = useState<number | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const linkHandled = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const historyDialog = useRef<HTMLDialogElement>(null);
   const editingId = editing?.id;
   const contractorId = editing?.contractor_id;
+  useEffect(() => {
+    if (loading || error || linkHandled.current) return;
+    linkHandled.current = true;
+    const value = new URLSearchParams(window.location.search).get("followup");
+    if (!value) return;
+    const id = /^[1-9]\d*$/.test(value) ? Number(value) : NaN;
+    const row = Number.isSafeInteger(id) ? followups.find(item => item.id === id) : undefined;
+    const timer = window.setTimeout(() => {
+      if (!row) { setLinkError("The requested Follow-Up is unavailable."); return; }
+      setFilter("open");
+      setShowClosed(row.status === "Resolved" || row.status === "Closed");
+      setLinkedFollowup(row.id);
+    }, 0);
+    return () => { window.clearTimeout(timer); };
+  }, [followups, loading, error]);
+  useEffect(() => {
+    if (linkedFollowup === null || loading) return;
+    const element = document.getElementById(`followup-${linkedFollowup}`);
+    element?.scrollIntoView({ block: "center" });
+    element?.focus({ preventScroll: true });
+  }, [linkedFollowup, loading, showClosed]);
   useEffect(() => {
     if (!identityAvailable) return;
     let active = true;
@@ -178,13 +202,14 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
         {!showClosed && filter !== "open" ? <button type="button" className={styles.compactButton} onClick={() => setFilter("open")}>Show all open</button> : null}
       </div>
       {!loading && !error && !identityAvailable ? <p className={shared.description}>Priority and assignment are unavailable until the Follow-Up identity migration is applied.</p> : null}
+      {linkError ? <p role="alert" className={shared.error}>{linkError}</p> : null}
       {error ? <p role="alert" className={`${shared.empty} ${shared.error}`}>{error}</p>
         : loading ? <p role="status" className={shared.empty}>Loading open follow-ups...</p>
         : !rows.length ? <p className={shared.empty}>{showClosed ? "No completed follow-ups." : filter === "open" ? "No open follow-ups." : "No follow-ups in this view."}</p>
         : <div className={styles.tableScroll}><table className={`${shared.operationalTable} ${styles.table} ${styles.queue}`} aria-label="Follow-up work queue">
           <thead><tr>{["Company Name", "Follow-Up Item", "Follow-Up Date", "Email Sent", "Status", "Company"].map(label =>
             <th scope="col" key={label}>{label}</th>)}</tr></thead>
-          <tbody>{rows.map(row => <tr key={row.id}><td>{row.contractor.company_name}</td><td>
+          <tbody>{rows.map(row => <tr key={row.id} id={`followup-${row.id}`} tabIndex={-1} className={linkedFollowup === row.id ? "bg-blue-50" : undefined}><td>{row.contractor.company_name}</td><td>
             {row.subject.length > 160 ? <details className={styles.details}><summary>{row.subject.slice(0, 157)}...</summary><p className={styles.subject}>{row.subject}</p></details>
               : <p className={styles.subject}>{row.subject}</p>}
             {row.notes ? row.notes.length > 180 || row.notes.split("\n").length > 3

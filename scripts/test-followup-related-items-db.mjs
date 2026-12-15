@@ -26,10 +26,14 @@ const functionSql = (source, name) => {
       INSERT INTO user_profiles VALUES
         ('00000000-0000-0000-0000-000000000001','Editor','Active','Editor','editor@example.invalid'),
         ('00000000-0000-0000-0000-000000000002','Viewer','Active','Viewer','viewer@example.invalid'),
-        ('00000000-0000-0000-0000-000000000003','Editor','Inactive','Inactive','inactive@example.invalid');
+        ('00000000-0000-0000-0000-000000000003','Editor','Inactive','Inactive','inactive@example.invalid'),
+        ('00000000-0000-0000-0000-000000000004','NoContractors','Active','Restricted','restricted@example.invalid');
       INSERT INTO role_permissions VALUES
         ('Editor','followups',true,true,true,true,false),
-        ('Viewer','followups',true,true,true,false,false);
+        ('Viewer','followups',true,true,true,false,false),
+        ('Editor','contractors',true,true,true,true,false),
+        ('Viewer','contractors',true,false,false,false,false);
+      INSERT INTO role_permissions VALUES ('NoContractors','followups',true,false,false,false,false);
       CREATE TABLE contractors(id integer PRIMARY KEY);
       INSERT INTO contractors VALUES(8),(9);
       CREATE TABLE compliance_types(id integer PRIMARY KEY, compliance_name text, active boolean);
@@ -109,6 +113,8 @@ const functionSql = (source, name) => {
           RAISE EXCEPTION 'Creator was changed'; EXCEPTION WHEN check_violation THEN NULL; END;
         BEGIN UPDATE contractor_followups SET assigned_to='00000000-0000-0000-0000-000000000003' WHERE id=11;
           RAISE EXCEPTION 'Inactive user was assigned'; EXCEPTION WHEN check_violation THEN NULL; END;
+        BEGIN UPDATE contractor_followups SET assigned_to='00000000-0000-0000-0000-000000000004' WHERE id=11;
+          RAISE EXCEPTION 'User without contractor access was assigned'; EXCEPTION WHEN check_violation THEN NULL; END;
       END $$;
     `);
     const identity = (await db.query("SELECT created_by,assigned_to,priority FROM contractor_followups WHERE id=11")).rows[0];
@@ -185,9 +191,14 @@ const functionSql = (source, name) => {
       BEGIN;
       SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
       INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject,assigned_to)
-      VALUES(14,8,CURRENT_DATE+7,'Email','Synthetic delivery','00000000-0000-0000-0000-000000000002');
+      VALUES(14,8,(now() AT TIME ZONE 'America/New_York')::date+7,'Email','Synthetic delivery','00000000-0000-0000-0000-000000000002');
       INSERT INTO contractor_followup_reminder_settings(followup_id,enabled,recipients,before_7_days)
       VALUES(14,true,'both',true);
+      SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000004',true);
+      INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject)
+      VALUES(15,8,(now() AT TIME ZONE 'America/New_York')::date+7,'Email','Restricted recipient');
+      INSERT INTO contractor_followup_reminder_settings(followup_id,enabled,recipients,before_7_days)
+      VALUES(15,true,'creator',true);
       INSERT INTO dobco_contacts VALUES('editor@example.invalid',true,false);
       UPDATE contractor_followup_reminder_delivery_control SET enabled=true;
       SELECT set_config('request.jwt.claim.sub','',true);
@@ -200,12 +211,15 @@ const functionSql = (source, name) => {
     let reservations = await claim();
     assert.equal(reservations.length, 1, "one eligible user is reserved at a time");
     assert.equal(reservations[0].recipient, "viewer@example.invalid", "a matching opt-out suppresses the other address");
+    assert.notEqual(reservations[0].recipient, "restricted@example.invalid", "users without contractor access are not recipients");
+    assert.equal((await db.query("SELECT confirm_followup_internal_reminder($1,$2,1) AS allowed", [reservations[0].token, reservations[0].recipient])).rows[0].allowed, true);
     await db.query("SELECT finish_followup_internal_reminder($1,'accepted')", [reservations[0].token]);
     assert.deepEqual(await claim(), [], "an opted-out address is never reserved");
     await db.exec("UPDATE dobco_contacts SET receives_internal_email=true WHERE email='editor@example.invalid'");
     reservations = await claim();
     assert.equal(reservations.length, 1);
     assert.equal(reservations[0].recipient, "editor@example.invalid");
+    assert.equal((await db.query("SELECT confirm_followup_internal_reminder($1,$2,1) AS allowed", [reservations[0].token, reservations[0].recipient])).rows[0].allowed, true);
     await db.exec(`DO $$ BEGIN
       BEGIN PERFORM finish_followup_internal_reminder(NULL,NULL); RAISE EXCEPTION 'Null outcome accepted';
       EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
@@ -215,6 +229,19 @@ const functionSql = (source, name) => {
     assert.deepEqual((await db.query("SELECT state FROM contractor_followup_reminder_deliveries WHERE followup_id=14 ORDER BY id")).rows.map(row => row.state), ["accepted", "outcome_unknown"]);
     await db.exec("UPDATE contractor_followups SET status='Closed' WHERE id=14");
     assert.deepEqual(await claim(), [], "closed follow-ups are not reserved");
+    await db.exec(`
+      SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
+      INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject)
+      VALUES(16,8,(now() AT TIME ZONE 'America/New_York')::date+7,'Email','Cancelled before delivery');
+      INSERT INTO contractor_followup_reminder_settings(followup_id,enabled,recipients,before_7_days)
+      VALUES(16,true,'creator',true);
+      SELECT set_config('request.jwt.claim.sub','',true);
+    `);
+    reservations = await claim();
+    assert.equal(reservations.length, 1);
+    await db.exec("UPDATE contractor_followups SET status='Closed' WHERE id=16");
+    assert.equal((await db.query("SELECT confirm_followup_internal_reminder($1,$2,1) AS allowed", [reservations[0].token, reservations[0].recipient])).rows[0].allowed, false);
+    assert.equal((await db.query("SELECT state FROM contractor_followup_reminder_deliveries WHERE followup_id=16")).rows[0].state, "cancelled");
     await db.exec("SET LOCAL ROLE authenticated");
     await assert.rejects(db.query("SELECT claim_followup_internal_reminders(1,1)"), /permission denied/);
     await db.exec("ROLLBACK");

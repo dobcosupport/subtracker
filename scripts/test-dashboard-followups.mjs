@@ -158,11 +158,13 @@ test("follow-up user directory requires view permission and exposes names withou
   let reads = 0;
   const admin = { from(table) {
     reads++;
+    let selectedModule;
     const query = {
-      select() { return query; }, eq() { return query; }, order() { return query; }, range() { return query; },
-      then(resolve) { return resolve({ data: table === "role_permissions" ? [{ role: "Editor" }] : [
+      select() { return query; }, eq(field, value) { if (field === "module") selectedModule = value; return query; }, order() { return query; }, range() { return query; },
+      then(resolve) { return resolve({ data: table === "role_permissions" ? [{ role: "Editor" }, ...(selectedModule === "followups" ? [{ role: "NoContractors" }] : [])] : [
         { auth_user_id: "user-1", name: "Active User", role: "Editor", status: "Active", system_administrator: false },
         { auth_user_id: "user-2", name: "Inactive User", role: "Editor", status: "Inactive", system_administrator: false },
+        { auth_user_id: "user-3", name: "Restricted User", role: "NoContractors", status: "Active", system_administrator: false },
       ], error: null }); },
     };
     return query;
@@ -181,7 +183,7 @@ test("follow-up user directory requires view permission and exposes names withou
   allowed = true;
   const response = await loadedModule.exports.GET(new Request("http://localhost"));
   const result = await response.json();
-  assert.deepEqual(result.users, [{ id: "user-1", name: "Active User", eligible: true }, { id: "user-2", name: "Inactive User", eligible: false }]);
+  assert.deepEqual(result.users, [{ id: "user-1", name: "Active User", eligible: true }, { id: "user-2", name: "Inactive User", eligible: false }, { id: "user-3", name: "Restricted User", eligible: false }]);
   assert.equal(response.headers.get("Cache-Control"), "no-store");
 });
 
@@ -515,6 +517,16 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     assert.equal(rows.at(-1).compliance_record_id, null);
     assert.equal(rows.at(-1).insurance_item_key, "general_liability");
     assert.equal(rows.at(-1).insurance_policy_id, 51);
+    await page.goto(`${origin}/?page=followups&followup=1`);
+    await page.locator("#followup-1").waitFor();
+    await page.waitForFunction(() => document.activeElement?.id === "followup-1");
+    assert.equal(await page.locator("#followup-1").evaluate(element => element === document.activeElement), true, "direct links focus the requested follow-up");
+    rows[0].status = "Closed";
+    await page.goto(`${origin}/?page=followups&followup=1`);
+    await page.getByRole("heading", { name: "Completed Follow-Ups" }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.id === "followup-1");
+    await page.goto(`${origin}/?page=followups&followup=99999`);
+    await page.getByRole("alert").filter({ hasText: "The requested Follow-Up is unavailable." }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

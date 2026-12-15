@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import ts from "typescript";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const require = createRequire(import.meta.url);
+class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
+class EmailError extends Error { constructor(category) { super(category); this.category = category; } }
+function load(file, dependencies, env) {
+  const moduleObject = { exports: {} };
+  const compiled = ts.transpileModule(fs.readFileSync(path.join(root, file), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  vm.runInNewContext(compiled, { module: moduleObject, exports: moduleObject.exports, process: { env }, URL, Response, Buffer,
+    require: name => name in dependencies ? dependencies[name] : name === "server-only" ? {} : require(name) });
+  return moduleObject.exports;
+}
+const token = "00000000-0000-0000-0000-000000000001";
+const item = { token, recipient: "user@example.invalid", followup_id: 7, contractor: "<Example & Co>",
+  subject: "Test <subject>", due_date: "2027-01-08", status: "Open" };
+function fixture(env = {}) {
+  const calls = [], sent = [], pending = [];
+  let sendError = null, finishError = null;
+  const admin = { rpc: async (name, args) => {
+    calls.push({ name, args });
+    return name === "claim_followup_internal_reminders" ? { data: pending.splice(0, 1), error: null }
+      : name === "confirm_followup_internal_reminder" ? { data: true, error: null }
+        : { data: null, error: finishError };
+  } };
+  const processor = load("src/lib/server-followup-reminder-delivery.ts", {
+    "@/lib/server-admin": { AdminApiError: ApiError },
+    "@/lib/server-communication-email-delivery": { savedEmailSettings: async () => ({ revision: 3 }), assertEmailDeliveryReady() {} },
+    "@/lib/server-email-provider": { MicrosoftEmailError: EmailError, sendMicrosoftEmail: async (_settings, message) => {
+      sent.push(message); if (sendError) throw sendError;
+    } },
+  }, env);
+  return { admin, processor, calls, sent, pending, failSend: error => { sendError = error; }, failFinish: error => { finishError = error; } };
+}
+
+test("delivery is disabled by default and rejects invalid application origins before claiming", async () => {
+  const disabled = fixture();
+  assert.equal((await disabled.processor.processFollowupReminders(disabled.admin)).enabled, false);
+  assert.equal(disabled.calls.length, 0);
+  const invalid = fixture({ FOLLOWUP_REMINDER_ENABLED: "true", FOLLOWUP_REMINDER_APP_ORIGIN: "http://example.invalid/path" });
+  await assert.rejects(invalid.processor.processFollowupReminders(invalid.admin), /HTTPS origin/);
+  assert.equal(invalid.calls.length, 0);
+});
+
+test("reserved user reminders contain escaped content and a direct follow-up link", async () => {
+  const instance = fixture({ FOLLOWUP_REMINDER_ENABLED: "true", FOLLOWUP_REMINDER_APP_ORIGIN: "https://example.invalid" });
+  instance.pending.push(item);
+  const result = await instance.processor.processFollowupReminders(instance.admin);
+  assert.equal(result.accepted, 1);
+  assert.equal(instance.sent.length, 1);
+  assert.equal(instance.sent[0].recipients[0], "user@example.invalid");
+  assert.match(instance.sent[0].body, /&lt;Example &amp; Co&gt;/);
+  assert.match(instance.sent[0].body, /https:\/\/example\.invalid\/followups\?followup=7/);
+  assert.equal(instance.calls.find(call => call.name === "finish_followup_internal_reminder").args.p_outcome, "accepted");
+});
+
+test("unknown provider outcomes are recorded and completion errors stop processing", async () => {
+  const env = { FOLLOWUP_REMINDER_ENABLED: "true", FOLLOWUP_REMINDER_APP_ORIGIN: "https://example.invalid" };
+  const unknown = fixture(env);
+  unknown.pending.push(item);
+  unknown.failSend(new Error("synthetic timeout"));
+  assert.equal((await unknown.processor.processFollowupReminders(unknown.admin)).outcome_unknown, 1);
+  assert.equal(unknown.calls.find(call => call.name === "finish_followup_internal_reminder").args.p_outcome, "outcome_unknown");
+  const finish = fixture(env);
+  finish.pending.push(item, { ...item, token: "00000000-0000-0000-0000-000000000002" });
+  finish.failFinish({ message: "synthetic failure" });
+  await assert.rejects(finish.processor.processFollowupReminders(finish.admin), /Review the reservation/);
+  assert.equal(finish.sent.length, 1, "no second message is sent after an unrecorded outcome");
+});
+
+test("trigger requires a separate configured secret before creating an admin client", async () => {
+  let clients = 0;
+  const env = { FOLLOWUP_REMINDER_SECRET: "x".repeat(32) };
+  const route = load("src/app/api/cron/followup-reminders/route.ts", {
+    "@/lib/server-admin": { AdminApiError: ApiError, createAdminClient: () => { clients++; return {}; },
+      jsonError: error => Response.json({ error: error.message }, { status: error.status ?? 500 }) },
+    "@/lib/server-followup-reminder-delivery": { processFollowupReminders: async () => ({ enabled: false }) },
+  }, env);
+  assert.equal((await route.GET(new Request("http://localhost"))).status, 401);
+  assert.equal(clients, 0);
+  const accepted = await route.GET(new Request("http://localhost", { headers: { authorization: `Bearer ${env.FOLLOWUP_REMINDER_SECRET}` } }));
+  assert.equal(accepted.status, 200);
+  assert.equal((await accepted.json()).enabled, false);
+  assert.equal(clients, 1);
+});
+
+test("expiration trigger is separately authenticated and disabled before any database call", async () => {
+  let clients = 0;
+  const env = { FOLLOWUP_EXPIRATION_SECRET: "y".repeat(32) };
+  const route = load("src/app/api/cron/followup-expirations/route.ts", {
+    "@/lib/server-admin": { AdminApiError: ApiError, createAdminClient: () => { clients++; return { rpc: async name => {
+      assert.equal(name, "generate_expiration_followups"); return { data: 2, error: null };
+    } }; }, jsonError: error => Response.json({ error: error.message }, { status: error.status ?? 500 }) },
+  }, env);
+  assert.equal((await route.GET(new Request("http://localhost"))).status, 401);
+  const request = () => new Request("http://localhost", { headers: { authorization: `Bearer ${env.FOLLOWUP_EXPIRATION_SECRET}` } });
+  const disabled = await route.GET(request());
+  assert.equal((await disabled.json()).enabled, false);
+  assert.equal(clients, 0);
+  env.FOLLOWUP_EXPIRATION_ENABLED = "true";
+  assert.equal((await (await route.GET(request())).json()).generated, 2);
+  assert.equal(clients, 1);
+});

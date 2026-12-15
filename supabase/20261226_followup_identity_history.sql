@@ -41,9 +41,10 @@ BEGIN
     IF NEW.assigned_to IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.assigned_to IS DISTINCT FROM OLD.assigned_to)
              AND NOT EXISTS (SELECT 1 FROM public.user_profiles p
                  LEFT JOIN public.role_permissions r ON r.role = p.role AND r.module = 'followups'
+                 LEFT JOIN public.role_permissions c ON c.role = p.role AND c.module = 'contractors'
                  WHERE p.auth_user_id = NEW.assigned_to AND p.status = 'Active'
-                     AND (p.system_administrator OR r.can_view)) THEN
-                RAISE EXCEPTION 'Assigned user must be active and have Follow-Ups access' USING ERRCODE = '23514';
+                     AND (p.system_administrator OR (r.can_view AND c.can_view))) THEN
+                RAISE EXCEPTION 'Assigned user must be active and able to view Follow-Ups and Contractors' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
 END;
