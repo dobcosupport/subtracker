@@ -9,9 +9,17 @@
 .headerDetail > div { position: absolute; z-index: 20; right: 0; top: 38px; width: 240px; padding: 12px; border: 1px solid #cfdded; border-radius: 6px; background: white; box-shadow: 0 8px 22px #0f2c5124; font-size: 12px; }
 .headerAvatar { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 50%; background: #cfdded; color: #071d4d; font-size: 13px; }
 .headerSignOut { margin-top: 8px; color: #075fec; }
+.notificationIconActive { position: relative; color: #075fec; }
+.notificationBadge { position: absolute; right: -5px; top: -6px; min-width: 16px; height: 16px; display: grid; place-items: center; border-radius: 8px; background: #b42318; color: white; font-size: 10px; line-height: 1; }
+.notificationPopover { width: 320px !important; max-height: 420px; overflow-y: auto; }
+.notificationPopover ul { margin: 8px 0 0; padding: 0; list-style: none; }
+.notificationItem { display: grid; grid-template-columns: 1fr auto; gap: 8px; border-top: 1px solid #e5edf7; padding: 9px 0; }
+.notificationItem a { color: #071d4d; text-decoration: none; }
+.notificationItem button { align-self: start; border: 0; background: transparent; color: #075fec; cursor: pointer; font-size: 12px; }
 .pageName { margin-left: auto; color: #385c91; font-size: 13px; }
 @media (max-width: 600px) {
   .topbar { flex-wrap: wrap; gap: 14px; }
   .headerDetail:first-of-type { margin-left: auto; }
+  .notificationPopover { width: min(320px, calc(100vw - 28px)) !important; }
   .pageName { display: none; }
 }
