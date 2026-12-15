@@ -55,7 +55,7 @@ export default function FollowupReminders({ followupId, canEdit, users, onClose 
       {error ? <p role="alert" className={shared.error}>{error}</p> : null}
       {message ? <p role="status">{message}</p> : null}
       {settings ? <>
-        <p className={shared.description}>{deliveryEnabled ? "Reminder delivery is enabled in configuration; delivery processing is not connected in this build." : "Automatic reminder delivery is disabled."}</p>
+        <p className={shared.description}>{deliveryEnabled ? "Reminder delivery is enabled in configuration; an approved trigger and email controls are also required." : "Automatic reminder delivery is disabled."}</p>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={!canEdit} checked={settings.enabled} onChange={event => setSettings({ ...settings, enabled: event.target.checked })} />Enable reminders</label>
         <label className="block text-sm">Recipients<select aria-label="Recipients" disabled={!canEdit} className={`${shared.input} mt-1 w-full`} value={settings.recipients} onChange={event => setSettings({ ...settings, recipients: event.target.value as FollowupReminderSettings["recipients"] })}><option value="creator">Creator</option><option value="assignee">Assigned user</option><option value="both">Both</option></select></label>
         <fieldset className="space-y-2 text-sm" disabled={!canEdit}><legend className="font-medium">Reminder dates</legend>
