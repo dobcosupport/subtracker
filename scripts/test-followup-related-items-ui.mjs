@@ -13,6 +13,7 @@ const env = fs.readFileSync(path.join(root, ".env.local"), "utf8");
 const origin = new URL(env.match(/^NEXT_PUBLIC_SUPABASE_URL\s*=\s*["']?([^"'\r\n]+)/m)[1].trim()).origin;
 const storageKey = `sb-${new URL(origin).hostname.split(".")[0]}-auth-token`;
 const user = { id: "00000000-0000-0000-0000-000000000001", email: "synthetic@example.invalid", aud: "authenticated", app_metadata: {}, user_metadata: {} };
+const otherUserId = "00000000-0000-0000-0000-000000000002";
 const types = ["NJ PWC", "NJ BRC", "NY PWC", "NY BRC", "W9", "Safety Certification"].map((compliance_name, index) => ({ id: index + 1, compliance_name, active: true, requires_expiration: !compliance_name.endsWith("BRC") }));
 const record = (id, type, active, registration_number) => ({
   id, contractor_id: 1, compliance_type_id: type, registration_number, active, is_current: active,
@@ -50,7 +51,7 @@ try {
         origins: Object.fromEntries(url.searchParams.get("ids").split(",").map(id => [id, id === "5"
           ? { communication_id: "00000000-0000-0000-0000-000000000021", sent_at: "2026-11-17T21:56:20.81295Z" } : null])),
       } });
-      if (url.pathname === "/api/followups/users") return route.fulfill({ json: { users: [{ id: user.id, name: "Synthetic User", eligible: true }] } });
+      if (url.pathname === "/api/followups/users") return route.fulfill({ json: { users: [{ id: user.id, name: "Synthetic User", eligible: true }, { id: otherUserId, name: "Other User", eligible: true }] } });
       if (url.pathname.startsWith("/api/")) return route.fulfill({ json: {
         profile: { auth_user_id: user.id, name: "SYNTHETIC", email: user.email, role: "Administrator", status: "Active", system_administrator: true },
         permissions: ["dashboard", "imports", "contractors", "compliance", "insurance", "projects", "followups"].map((module) => ({ module, can_view: true, can_manage: true, can_add: true, can_edit: true, can_delete: true })),
@@ -117,6 +118,9 @@ try {
   await page.keyboard.press("Enter");
   assert.equal(await related.inputValue(), "compliance:1");
   await page.getByLabel("Description", { exact: true }).fill("Updated contractor description");
+  await page.getByLabel("Priority", { exact: true }).selectOption("Urgent");
+  await page.getByRole("option", { name: "Other User", exact: true }).waitFor({ state: "attached" });
+  await page.getByLabel("Assigned To", { exact: true }).selectOption(otherUserId);
   assert.equal(await specific.inputValue(), "100");
   assert.match(await specific.locator("option:checked").textContent(), /67890 \(Historical\)/);
   assert.match(await specific.locator('option[value="101"]').textContent(), /NJ PWC - 12345 - Expires 12\/31\/2026/);
@@ -164,9 +168,10 @@ try {
   await save();
   await page.getByRole("tab", { name: "Follow-Ups", exact: true }).click();
   const identityRow = page.getByRole("row").filter({ hasText: "SYNTHETIC legacy" });
-  await identityRow.getByRole("cell", { name: "High", exact: true }).waitFor();
+  await identityRow.getByRole("cell", { name: "Urgent", exact: true }).waitFor();
   assert.match(await identityRow.innerText(), /Updated contractor description/);
-  assert.equal(await identityRow.getByRole("cell", { name: "Synthetic User", exact: true }).count(), 2);
+  assert.equal(await identityRow.getByRole("cell", { name: "Synthetic User", exact: true }).count(), 1);
+  assert.equal(await identityRow.getByRole("cell", { name: "Other User", exact: true }).count(), 1);
   await identityRow.getByRole("button", { name: "Notes", exact: true }).click();
   const notesDialog = page.getByRole("dialog", { name: "Follow-Up Notes" });
   await notesDialog.getByText("No notes recorded.").waitFor();
