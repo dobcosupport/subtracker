@@ -15,6 +15,7 @@ const source = fs.readFileSync(path.join(root, "services", "followups.ts"), "utf
 const followup = (id, status = "Open", contractorId = 17, date = "2026-10-01") => ({
   id, status, contractor_id: contractorId, followup_date: date, followup_method: "Email",
   compliance_record_id: 31, compliance_type_id: 4, insurance_item_key: null,
+  related_type: { compliance_name: "NJ PWC" },
   insurance_policy_id: null,
   priority: "Normal", created_by: "user-1", assigned_to: null,
   subject: `Follow-up ${id}`, notes: `Notes ${id}`, created_at: "2026-10-01T12:00:00Z",
@@ -449,6 +450,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     rows = [followup(1), followup(2, "Waiting Response")];
     await page.goto(`${origin}/?page=followups`);
     await page.getByText("Follow-up 1", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("cell", { name: "NJ PWC", exact: true }).count(), 2);
     assert.equal(await page.getByRole("cell", { name: "Off", exact: true }).count(), 2);
     assert.equal(await page.getByRole("button", { name: "Edit", exact: true }).count(), 0, "view access alone does not permit editing");
     assert.equal(await page.getByRole("button", { name: "Add Follow-Up" }).count(), 0, "view access alone does not permit creation");

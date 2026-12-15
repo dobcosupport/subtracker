@@ -5,7 +5,9 @@ import type { ContractorFollowup, FollowupMethod, FollowupStatus } from "@/types
 
 export type DashboardFollowup = Pick<ContractorFollowup,
   "id" | "contractor_id" | "followup_date" | "followup_method" | "compliance_record_id" | "compliance_type_id" | "insurance_item_key" | "insurance_policy_id" | "subject" | "notes" | "status" | "created_at" | "email_origin" | "priority" | "created_by" | "assigned_to"
-> & { contractor: { company_name: string }; reminder_status?: "Configured" | "Off" | "Unavailable" };
+> & { contractor: { company_name: string }; related_type?: { compliance_name: string } | null;
+  related_record?: { compliance_types: { compliance_name: string } | null } | null;
+  reminder_status?: "Configured" | "Off" | "Unavailable" };
 
 async function withEmailOrigins<T extends { id: number }>(rows: T[]) {
   try {
@@ -53,7 +55,7 @@ async function getDashboardFollowups(includeClosed: boolean): Promise<{
   for (let start = 0; ; start += 500) {
     const { data, error } = await supabase
       .from("contractor_followups")
-      .select(`id,contractor_id,followup_date,followup_method,compliance_record_id,compliance_type_id,insurance_item_key,subject,notes,status,created_at,${identityAvailable ? "priority,created_by,assigned_to," : ""}${insurancePolicyAvailable ? "insurance_policy_id," : ""}contractor:contractors!inner(company_name)`)
+      .select(`id,contractor_id,followup_date,followup_method,compliance_record_id,compliance_type_id,insurance_item_key,subject,notes,status,created_at,${identityAvailable ? "priority,created_by,assigned_to," : ""}${insurancePolicyAvailable ? "insurance_policy_id," : ""}related_type:compliance_types(compliance_name),related_record:compliance_records(compliance_types(compliance_name)),contractor:contractors!inner(company_name)`)
       .in("status", includeClosed ? ["Open", "Waiting Response", "Resolved", "Closed"] : ["Open", "Waiting Response"])
       .order("followup_date", { ascending: true, nullsFirst: false })
       .order("created_at", { ascending: true })
