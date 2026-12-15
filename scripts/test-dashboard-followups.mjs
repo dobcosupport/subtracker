@@ -531,7 +531,6 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     assert.equal(await page.getByRole("button", { name: "Edit", exact: true }).count(), 0, "view access alone does not permit editing");
     assert.equal(await page.getByRole("button", { name: "Complete", exact: true }).count(), 0, "view access alone does not permit status changes");
     assert.equal(await page.getByRole("button", { name: "Add Follow-Up" }).count(), 0, "view access alone does not permit creation");
-    await page.getByText("More", { exact: true }).first().click();
     await page.getByRole("button", { name: "History", exact: true }).first().click();
     const historyDialog = page.getByRole("dialog", { name: "Follow-Up History" });
     await historyDialog.getByText("Changed: notes").waitFor();
@@ -544,7 +543,6 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     assert.equal(await reminderDialog.getByLabel("Enable reminders").isDisabled(), true);
     assert.equal(reminderWrites, 0);
     await reminderDialog.getByRole("button", { name: "Close" }).click();
-    await page.getByText("More", { exact: true }).first().click();
     await page.getByRole("button", { name: "Notes", exact: true }).first().click();
     const notesDialog = page.getByRole("dialog", { name: "Follow-Up Notes" });
     await notesDialog.getByText("No notes recorded.").waitFor();
@@ -576,7 +574,6 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     assert.equal(rows[0].compliance_type_id, 4);
     await page.getByRole("button", { name: "Show completed" }).click();
     await page.getByText("Updated subject", { exact: true }).waitFor();
-    await page.getByText("More", { exact: true }).first().click();
     await page.getByRole("button", { name: "Reminders", exact: true }).first().click();
     await reminderDialog.getByText("Automatic reminder delivery is disabled.").waitFor();
     await reminderDialog.getByLabel("Enable reminders").check();
@@ -591,7 +588,6 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     assert.equal(reminderWrites, 1);
     await reminderDialog.getByRole("button", { name: "Close" }).click();
     await page.getByRole("cell", { name: "Configured", exact: true }).waitFor();
-    await page.getByText("More", { exact: true }).first().click();
     await page.getByRole("button", { name: "Notes", exact: true }).first().click();
     await notesDialog.getByText("No notes recorded.").waitFor();
     await notesDialog.getByLabel("Add note").fill("New synthetic note");
