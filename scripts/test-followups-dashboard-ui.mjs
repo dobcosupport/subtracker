@@ -84,6 +84,13 @@ try {
     const reminders = page.getByRole("dialog", { name: "Follow-Up Reminders" });
     await reminders.getByText("Automatic reminder delivery is disabled.").waitFor();
     if (output) await page.screenshot({ path: path.join(output, `followups-reminders-${width}.png`), fullPage: true });
+    await reminders.getByRole("button", { name: "Close" }).click();
+    await page.getByText("Request updated certificate", { exact: true }).waitFor();
+    await page.getByText("More", { exact: true }).click();
+    await page.getByRole("button", { name: "Notes", exact: true }).click();
+    const notes = page.getByRole("dialog", { name: "Follow-Up Notes" });
+    await notes.getByText("No notes recorded.").waitFor();
+    if (output) await page.screenshot({ path: path.join(output, `followups-notes-${width}.png`), fullPage: true });
     assert.deepEqual(errors, []);
     await context.close();
   }
