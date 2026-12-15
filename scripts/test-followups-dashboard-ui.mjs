@@ -75,6 +75,8 @@ try {
     assert.equal(await dialog.getByLabel("Subject").inputValue(), "Request updated certificate");
     assert.equal(await dialog.getByLabel("Priority").inputValue(), "High");
     assert.equal(await dialog.getByLabel("Assigned To").inputValue(), user.id);
+    const saveBounds = await dialog.getByRole("button", { name: "Save Changes" }).boundingBox();
+    assert.ok(saveBounds && saveBounds.y >= 0 && saveBounds.y + saveBounds.height <= height, `Save action is visible at ${width}px`);
     if (output) await page.screenshot({ path: path.join(output, `followups-editor-${width}.png`), fullPage: true });
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await page.getByText("More", { exact: true }).click();

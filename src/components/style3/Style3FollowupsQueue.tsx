@@ -265,7 +265,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
       {!unavailable && !showClosed ? <footer className={styles.queueFooter}><span>{undated ? `${undated} undated items remain in Open.` : "Dates use your local calendar day."}</span>
       </footer> : null}
     </section>
-    {editing ? <dialog ref={dialog} aria-labelledby="followup-edit-title" onCancel={(event) => { if (saving) event.preventDefault(); else setEditing(null); }} className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-lg border border-slate-200 p-0 shadow-xl backdrop:bg-slate-900/40">
+    {editing ? <dialog ref={dialog} aria-labelledby="followup-edit-title" onCancel={(event) => { if (saving) event.preventDefault(); else setEditing(null); }} className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-lg border border-slate-200 p-0 shadow-xl backdrop:bg-slate-900/40">
       <form onSubmit={save} className="space-y-4 p-5">
         <h2 id="followup-edit-title" className={shared.heading}>{editing.id === 0 ? "Add Follow-Up" : "Edit Follow-Up"}</h2>
         {editing.id === 0 ? <>
@@ -311,7 +311,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
           {relatedError ? <p role="alert" className={shared.error}>Unable to load related items: {relatedError}. Existing links are preserved.</p> : null}
         </> : null}
         <label className="block text-sm">Notes<textarea className={`${shared.input} mt-1 w-full`} rows={4} value={editing.notes ?? ""} onChange={(event) => setEditing({ ...editing, notes: event.target.value })} /></label>
-        <div className="flex justify-end gap-2"><button className={styles.compactButton} type="button" disabled={saving} onClick={() => setEditing(null)}>Cancel</button><button className={styles.compactButton} type="submit" disabled={saving}>{saving ? "Saving..." : editing.id === 0 ? "Create Follow-Up" : "Save Changes"}</button></div>
+        <div className="sticky bottom-0 flex justify-end gap-2 border-t border-slate-200 bg-white py-3"><button className={styles.compactButton} type="button" disabled={saving} onClick={() => setEditing(null)}>Cancel</button><button className={styles.compactButton} type="submit" disabled={saving}>{saving ? "Saving..." : editing.id === 0 ? "Create Follow-Up" : "Save Changes"}</button></div>
       </form>
     </dialog> : null}
     {historyId !== null ? <dialog ref={historyDialog} aria-labelledby="followup-history-title" onCancel={() => setHistoryId(null)} className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-lg border border-slate-200 p-0 shadow-xl backdrop:bg-slate-900/40">
