@@ -309,5 +309,24 @@ const functionSql = (source, name) => {
     await assert.rejects(db.query("SELECT generate_expiration_followups('2027-01-30')"), /permission denied/);
     await db.exec("ROLLBACK");
     console.log("PASS: expiration generation is gated, idempotent and source-linked, honors eligibility and marks changed expirations superseded");
+    await db.exec(read("supabase\\20261230_followup_description_notes.sql"));
+    assert.equal((await db.query("SELECT description FROM contractor_followups WHERE id=5")).rows[0].description, null, "existing records are not rewritten");
+    await db.exec(`
+      BEGIN; SET LOCAL ROLE authenticated;
+      SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
+      INSERT INTO contractor_followup_notes(followup_id,original_followup_id,body,created_by)
+      VALUES(5,999,'Synthetic note','00000000-0000-0000-0000-000000000002');
+    `);
+    const note = (await db.query("SELECT original_followup_id,created_by,body FROM contractor_followup_notes WHERE followup_id=5")).rows[0];
+    assert.deepEqual(note, { original_followup_id: 5, created_by: "00000000-0000-0000-0000-000000000001", body: "Synthetic note" });
+    await assert.rejects(db.exec("UPDATE contractor_followup_notes SET body='changed'"), /permission denied/);
+    await db.exec("ROLLBACK");
+    await db.exec(`
+      BEGIN; SET LOCAL ROLE authenticated;
+      SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true);
+    `);
+    await assert.rejects(db.exec("INSERT INTO contractor_followup_notes(followup_id,body) VALUES(5,'Viewer note')"), /row-level security/);
+    await db.exec("ROLLBACK");
+    console.log("PASS: descriptions preserve legacy data and notes are authored, append-only and permission-checked");
   } finally { await db.close(); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });
