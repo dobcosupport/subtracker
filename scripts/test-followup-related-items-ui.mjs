@@ -26,6 +26,7 @@ const tables = {
   contractor_followups: [{
     id: 5, contractor_id: 1, compliance_type_id: null, insurance_item_key: null, compliance_record_id: 100,
     followup_date: "2026-10-08", followup_method: "Email", subject: "SYNTHETIC legacy", notes: null,
+    priority: "High", created_by: user.id, assigned_to: user.id,
     status: "Open", created_at: "2026-10-08T12:00:00Z", updated_at: "2026-10-08T12:00:00Z",
   }],
 };
@@ -47,6 +48,7 @@ try {
         origins: Object.fromEntries(url.searchParams.get("ids").split(",").map(id => [id, id === "5"
           ? { communication_id: "00000000-0000-0000-0000-000000000021", sent_at: "2026-11-17T21:56:20.81295Z" } : null])),
       } });
+      if (url.pathname === "/api/followups/users") return route.fulfill({ json: { users: [{ id: user.id, name: "Synthetic User", eligible: true }] } });
       if (url.pathname.startsWith("/api/")) return route.fulfill({ json: {
         profile: { auth_user_id: user.id, name: "SYNTHETIC", email: user.email, role: "Administrator", status: "Active", system_administrator: true },
         permissions: ["dashboard", "imports", "contractors", "compliance", "insurance", "projects", "followups"].map((module) => ({ module, can_view: true, can_manage: true, can_add: true, can_edit: true, can_delete: true })),
@@ -152,6 +154,10 @@ try {
   assert.equal(await related.inputValue(), "");
   await page.getByRole("combobox", { name: "Status", exact: true }).selectOption("Closed");
   await save();
+  await page.getByRole("tab", { name: "Follow-Ups", exact: true }).click();
+  const identityRow = page.getByRole("row").filter({ hasText: "SYNTHETIC legacy" });
+  await identityRow.getByRole("cell", { name: "High", exact: true }).waitFor();
+  assert.equal(await identityRow.getByRole("cell", { name: "Synthetic User", exact: true }).count(), 2);
   const categories = [
     ["", "General Follow-Up"],
     ...types.map((type) => [`compliance:${type.id}`, type.compliance_name]),

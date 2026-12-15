@@ -291,6 +291,18 @@ export default function ContractorDetailPage() {
   const [syncedRecords, setSyncedRecords] = useState<SyncedComplianceRecord[]>([]);
   const [insuranceHistory, setInsuranceHistory] = useState<InsuranceVerificationHistory[]>([]);
   const [followups, setFollowups] = useState<ContractorFollowup[]>([]);
+  const [followupUsers, setFollowupUsers] = useState<{ id: string; name: string }[]>([]);
+  const canViewFollowupUsers = profile.system_administrator || Boolean(profile.permissions.find(permission => permission.module === "followups")?.can_view);
+  useEffect(() => {
+    if (!canViewFollowupUsers) return;
+    let active = true;
+    void adminFetch("/api/followups/users").then(async response => {
+      if (!response.ok) throw new Error("Unable to load Follow-Up users.");
+      const result = await response.json() as { users?: { id: string; name: string }[] };
+      if (active && Array.isArray(result.users)) setFollowupUsers(result.users);
+    }).catch(() => { if (active) setFollowupUsers([]); });
+    return () => { active = false; };
+  }, [canViewFollowupUsers]);
   const [complianceTypes, setComplianceTypes] = useState<ComplianceType[]>([]);
   const [complianceTypesLoading, setComplianceTypesLoading] = useState(true);
   const [complianceTypesError, setComplianceTypesError] = useState<string | null>(null);
@@ -954,8 +966,8 @@ export default function ContractorDetailPage() {
           <section aria-labelledby="followups-heading" className={`${styles.panel} overflow-hidden rounded-xl border p-4`}>
             <div className={styles.panelHeading}><div><h2 id="followups-heading">Contractor Follow-Ups</h2><p className={styles.muted}>Follow-up records for this contractor.</p></div><button type="button" onClick={followupAction} className={styles.primaryButton}>+ Add Follow-Up</button></div>
             <div className="my-3 flex flex-wrap gap-2"><button type="button" aria-pressed={!followupStatusFilter} className={styles.outlineButton} onClick={() => setFollowupStatusFilter(null)}>All ({followups.length})</button>{followupStatuses.map((status) => <button key={status} type="button" aria-pressed={followupStatusFilter === status} className={styles.outlineButton} onClick={() => setFollowupStatusFilter(status)}>{status} ({followupSummary[status]})</button>)}</div>
-            <div className="overflow-x-auto"><table className={styles.historyTable}><thead><tr>{["Follow-Up Date", "Email Sent", "Method", "Subject", "Related Item", "Status", "Notes", "Actions"].map((heading) => <th key={heading}>{heading}</th>)}</tr></thead><tbody>{filteredFollowups.map((followup) => <tr key={followup.id}>
-              <td className="whitespace-nowrap">{followup.followup_date}</td><td><FollowupEmailSent origin={followup.email_origin} /></td><td>{followup.followup_method}</td><td className="font-semibold">{followup.subject}</td><td>{getFollowupRelatedLabel(followup, records, complianceTypes)}</td><td>{followup.status}</td><td>{followup.notes || "—"}</td><td><button type="button" onClick={() => openFollowupEdit(followup)} className="text-xs font-semibold text-blue-700">View/Edit</button></td>
+            <div className="overflow-x-auto"><table className={styles.historyTable}><thead><tr>{["Follow-Up Date", "Email Sent", "Method", "Subject", "Related Item", "Priority", "Assigned To", "Created By", "Status", "Notes", "Actions"].map((heading) => <th key={heading}>{heading}</th>)}</tr></thead><tbody>{filteredFollowups.map((followup) => <tr key={followup.id}>
+              <td className="whitespace-nowrap">{followup.followup_date}</td><td><FollowupEmailSent origin={followup.email_origin} /></td><td>{followup.followup_method}</td><td className="font-semibold">{followup.subject}</td><td>{getFollowupRelatedLabel(followup, records, complianceTypes)}</td><td>{followup.priority ?? "Unavailable"}</td><td>{followup.priority === undefined ? "Unavailable" : followup.assigned_to ? followupUsers.find(user => user.id === followup.assigned_to)?.name ?? "Unavailable user" : "Unassigned"}</td><td>{followup.priority === undefined ? "Unavailable" : followupUsers.find(user => user.id === followup.created_by)?.name ?? "Unknown"}</td><td>{followup.status}</td><td>{followup.notes || "—"}</td><td><button type="button" onClick={() => openFollowupEdit(followup)} className="text-xs font-semibold text-blue-700">View/Edit</button></td>
             </tr>)}</tbody></table>{filteredFollowups.length === 0 ? <p className="py-5 text-center text-xs text-slate-500">No follow-ups found.</p> : null}</div>
           </section>
         </div>
