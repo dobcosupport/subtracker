@@ -213,7 +213,7 @@ export default function ContractorDetailPage() {
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import styles from "./contractor-detail.module.css";
 import Style3Icon from "@/components/style3/Style3Icon";
 import Style3Chevron from "@/components/style3/Style3Chevron";
@@ -230,11 +230,11 @@ import { getContractorContacts } from "@/services/contractorContacts";
 import { adminFetch } from "@/lib/admin-client";
 import { checkNjPwcWorker } from "@/lib/worker-health-client";
 import { attachNjPwcSearchProvenance, getNjPwcSearchNames, type NjPwcCandidate } from "@/lib/nj-pwc-contractor-search";
-import { getInsuranceVerificationHistory } from "@/services/insurance";
+import { getInsuranceVerificationHistory, getMycoiPolicies, type MycoiCoveragePolicy } from "@/services/insurance";
 import MycoiInsurancePanel from "@/components/contractors/MycoiInsurancePanel";
 import ComplianceHistory from "@/components/contractors/ComplianceHistory";
 import ContractorProjectAssignments, { projectOwnership } from "@/components/contractors/ContractorProjectAssignments";
-import { createFollowup, followupMethods, followupStatuses, getFollowupsForContractor, updateFollowup } from "@/services/followups";
+import { createFollowup, followupMethods, followupStatuses, getFollowupCapabilities, getFollowupsForContractor, updateFollowup } from "@/services/followups";
 import FollowupEmailSent from "@/components/FollowupEmailSent";
 import FollowupNotes from "@/components/FollowupNotes";
 import { followupRecordLabel, followupRelationshipPayload, getFollowupRelatedLabel, getFollowupRelatedValue, insuranceRelatedItems } from "@/lib/followup-related-item";
@@ -325,9 +325,26 @@ export default function ContractorDetailPage() {
   const [complianceForm, setComplianceForm] = useState({ compliance_type_id: "", registration_number: "", effective_date: "", expiration_date: "" });
   const [complianceError, setComplianceError] = useState<string | null>(null);
   const [followupModalOpen, setFollowupModalOpen] = useState(false);
-  const [followupForm, setFollowupForm] = useState({ followup_date: new Date().toISOString().slice(0, 10), followup_method: "Email", related_item: "", compliance_record_id: "", subject: "", description: "", notes: "", status: "Open", priority: "Normal", assigned_to: "" });
+  const [followupForm, setFollowupForm] = useState({ followup_date: new Date().toISOString().slice(0, 10), followup_method: "Email", related_item: "", compliance_record_id: "", insurance_policy_id: "", subject: "", description: "", notes: "", status: "Open", priority: "Normal", assigned_to: "" });
   const [followupError, setFollowupError] = useState<string | null>(null);
   const [editingFollowup, setEditingFollowup] = useState<ContractorFollowup | null>(null);
+  const [followupCapabilities, setFollowupCapabilities] = useState<{ identity: boolean; description: boolean; policy: boolean } | null>(null);
+  const followupCapabilityRequest = useRef(0);
+  const [followupPolicies, setFollowupPolicies] = useState<MycoiCoveragePolicy[]>([]);
+  const [followupPoliciesReady, setFollowupPoliciesReady] = useState(false);
+  const [followupPoliciesFor, setFollowupPoliciesFor] = useState<number | null>(null);
+  const [followupPolicyError, setFollowupPolicyError] = useState<string | null>(null);
+  const canViewFollowupInsurance = profile.system_administrator || Boolean(profile.permissions.find(permission => permission.module === "insurance")?.can_view);
+  const followupPolicyAvailable = editingFollowup ? "insurance_policy_id" in editingFollowup : Boolean(followupCapabilities?.policy);
+  useEffect(() => {
+    if (!followupModalOpen || !followupPolicyAvailable || !canViewFollowupInsurance || !Number.isSafeInteger(contractorId)) return;
+    let active = true;
+    void getMycoiPolicies([contractorId]).then(result => {
+      if (!active) return;
+      setFollowupPolicies(result.data ?? []); setFollowupPolicyError(result.error?.message ?? null); setFollowupPoliciesReady(!result.error); setFollowupPoliciesFor(contractorId);
+    }).catch(() => { if (active) { setFollowupPolicyError("Unable to load insurance policies."); setFollowupPoliciesReady(false); setFollowupPoliciesFor(contractorId); } });
+    return () => { active = false; };
+  }, [followupModalOpen, followupPolicyAvailable, canViewFollowupInsurance, contractorId]);
   const [followupNotesId, setFollowupNotesId] = useState<number | null>(null);
   const [followupStatusFilter, setFollowupStatusFilter] = useState<FollowupStatus | null>(null);
   const [availableCompanies, setAvailableCompanies] = useState<Contractor[]>([]);
@@ -769,9 +786,9 @@ export default function ContractorDetailPage() {
       setSaving(false);
       return;
     }
-    const clearPolicy = editingFollowup && "insurance_policy_id" in editingFollowup
-      && followupForm.related_item !== getFollowupRelatedValue(editingFollowup, records);
-    const payload = { ...relationship, ...(clearPolicy ? { insurance_policy_id: null } : {}), ...(editingFollowup && "description" in editingFollowup ? { description: followupForm.description.trim() || null } : {}), ...(editingFollowup && "priority" in editingFollowup ? { priority: followupForm.priority as NonNullable<ContractorFollowup["priority"]>, assigned_to: followupForm.assigned_to || null } : {}), followup_date: followupForm.followup_date, followup_method: followupForm.followup_method as ContractorFollowup["followup_method"], subject: followupForm.subject.trim(), notes: followupForm.notes.trim() || null, status: followupForm.status as ContractorFollowup["status"] };
+    const hasDescription = editingFollowup ? "description" in editingFollowup : followupCapabilities?.description;
+    const hasIdentity = editingFollowup ? "priority" in editingFollowup : followupCapabilities?.identity;
+    const payload = { ...relationship, ...(followupPolicyAvailable ? { insurance_policy_id: followupForm.insurance_policy_id ? Number(followupForm.insurance_policy_id) : null } : {}), ...(hasDescription ? { description: followupForm.description.trim() || null } : {}), ...(hasIdentity ? { priority: followupForm.priority as NonNullable<ContractorFollowup["priority"]>, assigned_to: followupForm.assigned_to || null } : {}), followup_date: followupForm.followup_date, followup_method: followupForm.followup_method as ContractorFollowup["followup_method"], subject: followupForm.subject.trim(), notes: followupForm.notes.trim() || null, status: followupForm.status as ContractorFollowup["status"] };
     const { data: savedFollowups, error: saveError } = editingFollowup
       ? await updateFollowup(editingFollowup.id, payload)
       : await createFollowup({ contractor_id: contractorId, ...payload });
@@ -786,22 +803,24 @@ export default function ContractorDetailPage() {
       setFollowups((current) => [savedFollowup, ...current.filter((followup) => followup.id !== savedFollowup.id)]
         .sort((left, right) => right.followup_date.localeCompare(left.followup_date) || right.created_at.localeCompare(left.created_at)));
     }
-    setFollowupForm({ followup_date: new Date().toISOString().slice(0, 10), followup_method: "Email", related_item: "", compliance_record_id: "", subject: "", description: "", notes: "", status: "Open", priority: "Normal", assigned_to: "" });
+    setFollowupForm({ followup_date: new Date().toISOString().slice(0, 10), followup_method: "Email", related_item: "", compliance_record_id: "", insurance_policy_id: "", subject: "", description: "", notes: "", status: "Open", priority: "Normal", assigned_to: "" });
     setEditingFollowup(null);
     setFollowupModalOpen(false);
     setSuccess(editingFollowup ? "Follow-up updated successfully." : "Follow-up added successfully.");
     await loadDetails(true);
     setSaving(false);
   };
-  const openFollowupEdit = (followup: ContractorFollowup) => { setEditingFollowup(followup); setFollowupForm({ followup_date: followup.followup_date, followup_method: followup.followup_method, related_item: getFollowupRelatedValue(followup, records), compliance_record_id: followup.compliance_record_id ? String(followup.compliance_record_id) : "", subject: followup.subject, description: followup.description ?? "", notes: followup.notes ?? "", status: followup.status, priority: followup.priority ?? "Normal", assigned_to: followup.assigned_to ?? "" }); setFollowupError(null); setFollowupModalOpen(true); };
+  const openFollowupEdit = (followup: ContractorFollowup) => { followupCapabilityRequest.current++; setEditingFollowup(followup); setFollowupForm({ followup_date: followup.followup_date, followup_method: followup.followup_method, related_item: getFollowupRelatedValue(followup, records), compliance_record_id: followup.compliance_record_id ? String(followup.compliance_record_id) : "", insurance_policy_id: followup.insurance_policy_id ? String(followup.insurance_policy_id) : "", subject: followup.subject, description: followup.description ?? "", notes: followup.notes ?? "", status: followup.status, priority: followup.priority ?? "Normal", assigned_to: followup.assigned_to ?? "" }); setFollowupError(null); setFollowupModalOpen(true); };
   const changeFollowupRelatedItem = (value: string) => {
     if (value === followupForm.related_item) return;
-    if ((followupForm.compliance_record_id || editingFollowup?.insurance_policy_id) && !window.confirm("Changing Related Item will clear the selected specific record. Continue?")) return;
-    setFollowupForm((current) => ({ ...current, related_item: value, compliance_record_id: "" }));
+    if ((followupForm.compliance_record_id || followupForm.insurance_policy_id) && !window.confirm("Changing Related Item will clear the selected specific record. Continue?")) return;
+    setFollowupForm((current) => ({ ...current, related_item: value, compliance_record_id: "", insurance_policy_id: "" }));
   };
   const matchingFollowupRecords = records.filter((record) => followupForm.related_item === `compliance:${record.compliance_type_id}`);
   const activeFollowupRecords = matchingFollowupRecords.filter((record) => record.active && record.is_current);
   const historicalFollowupRecords = matchingFollowupRecords.filter((record) => !record.active || !record.is_current);
+  const matchingFollowupPolicies = followupPolicies.filter(policy => policy.contractor_id === contractorId
+    && policy.policy_line.trim().toLowerCase().replace(/\s+/g, " ") === (followupForm.related_item === "insurance:general_liability" ? "general liability" : "workers compensation"));
   const followupRelatedFields = <div className="space-y-4">
     <div>
       <label htmlFor="followup_related_item" className="mb-1 block text-sm font-medium text-slate-700">Related Item</label>
@@ -824,6 +843,14 @@ export default function ContractorDetailPage() {
         {historicalFollowupRecords.length > 0 ? <optgroup label="Historical Compliance Records">{historicalFollowupRecords.map((record) => <option key={record.id} value={record.id}>{followupRecordLabel(record)}</option>)}</optgroup> : null}
       </select>
       {matchingFollowupRecords.length === 0 ? <p className="mt-1 text-xs text-slate-500">No matching saved compliance records. You can save a follow-up for this type without a specific record.</p> : null}
+    </div> : null}
+    {followupPolicyAvailable && ["insurance:general_liability", "insurance:workers_compensation"].includes(followupForm.related_item) ? <div>
+      <label htmlFor="followup_insurance_policy" className="mb-1 block text-sm font-medium text-slate-700">Specific Insurance Policy (Optional)</label>
+      <select id="followup_insurance_policy" value={followupForm.insurance_policy_id} disabled={!canViewFollowupInsurance || !followupPoliciesReady || followupPoliciesFor !== contractorId} onChange={event => setFollowupForm(current => ({ ...current, insurance_policy_id: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm"><option value="">No specific policy</option>
+        {followupForm.insurance_policy_id && !matchingFollowupPolicies.some(policy => String(policy.id) === followupForm.insurance_policy_id) ? <option value={followupForm.insurance_policy_id}>Previously linked insurance policy #{followupForm.insurance_policy_id} (unavailable)</option> : null}
+        {matchingFollowupPolicies.map(policy => <option key={policy.id} value={policy.id}>Policy #{policy.id}{policy.expiration_date ? ` - Expires ${policy.expiration_date}` : ""}</option>)}
+      </select>
+      {followupPolicyError ? <p role="alert" className="mt-1 text-xs text-red-600">{followupPolicyError}</p> : null}
     </div> : null}
   </div>;
   const handleFollowupStatusClick = (status: FollowupStatus) => {
@@ -853,11 +880,11 @@ export default function ContractorDetailPage() {
       </div>
       {followupRelatedFields}
       <div><label htmlFor="followup_subject" className="mb-1 block text-sm font-medium text-slate-700">Subject</label><input id="followup_subject" value={followupForm.subject} onChange={(event) => setFollowupForm((current) => ({ ...current, subject: event.target.value }))} required className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" /></div>
-      {editingFollowup && "description" in editingFollowup ? <div><label htmlFor="followup_description" className="mb-1 block text-sm font-medium text-slate-700">Description</label><textarea id="followup_description" rows={3} value={followupForm.description} onChange={(event) => setFollowupForm((current) => ({ ...current, description: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" /></div> : null}
-      {editingFollowup && "priority" in editingFollowup ? <div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Priority<select aria-label="Priority" value={followupForm.priority} onChange={event => setFollowupForm(current => ({ ...current, priority: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm">{["Low", "Normal", "High", "Urgent"].map(priority => <option key={priority}>{priority}</option>)}</select></label><label className="block text-sm">Assigned To<select aria-label="Assigned To" disabled={!followupUsersReady} value={followupForm.assigned_to} onChange={event => setFollowupForm(current => ({ ...current, assigned_to: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm"><option value="">Unassigned</option>{followupForm.assigned_to && !followupUsers.some(user => user.id === followupForm.assigned_to && user.eligible) ? <option value={followupForm.assigned_to}>Previously assigned user (unavailable)</option> : null}{followupUsers.filter(user => user.eligible).map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label></div> : null}
+      {(editingFollowup ? "description" in editingFollowup : followupCapabilities?.description) ? <div><label htmlFor="followup_description" className="mb-1 block text-sm font-medium text-slate-700">Description</label><textarea id="followup_description" rows={3} value={followupForm.description} onChange={(event) => setFollowupForm((current) => ({ ...current, description: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" /></div> : null}
+      {(editingFollowup ? "priority" in editingFollowup : followupCapabilities?.identity) ? <div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Priority<select aria-label="Priority" value={followupForm.priority} onChange={event => setFollowupForm(current => ({ ...current, priority: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm">{["Low", "Normal", "High", "Urgent"].map(priority => <option key={priority}>{priority}</option>)}</select></label><label className="block text-sm">Assigned To<select aria-label="Assigned To" disabled={!followupUsersReady} value={followupForm.assigned_to} onChange={event => setFollowupForm(current => ({ ...current, assigned_to: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm"><option value="">Unassigned</option>{followupForm.assigned_to && !followupUsers.some(user => user.id === followupForm.assigned_to && user.eligible) ? <option value={followupForm.assigned_to}>Previously assigned user (unavailable)</option> : null}{followupUsers.filter(user => user.eligible).map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label></div> : null}
       <div><label htmlFor="followup_notes" className="mb-1 block text-sm font-medium text-slate-700">Notes</label><textarea id="followup_notes" rows={4} value={followupForm.notes} onChange={(event) => setFollowupForm((current) => ({ ...current, notes: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" /></div>
       {followupError ? <p role="alert" className="text-sm text-red-600">{followupError}</p> : null}
-      <div className="flex justify-end gap-3"><button type="button" onClick={() => { setFollowupModalOpen(false); setEditingFollowup(null); }} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm">Cancel</button><button type="submit" disabled={saving || complianceTypesLoading} className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm text-white">{saving ? "Saving..." : editingFollowup ? "Save Changes" : "Save Follow-Up"}</button></div>
+      <div className="flex justify-end gap-3"><button type="button" onClick={() => { followupCapabilityRequest.current++; setFollowupModalOpen(false); setEditingFollowup(null); }} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm">Cancel</button><button type="submit" disabled={saving || complianceTypesLoading || (!editingFollowup && !followupCapabilities)} className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm text-white">{saving ? "Saving..." : editingFollowup ? "Save Changes" : "Save Follow-Up"}</button></div>
     </form>
   </div></div> : null;
   const complianceTypeField = complianceTypesLoading ? <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-500">Loading compliance types...</p> : complianceTypesError ? <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700">{complianceTypesError}</p> : complianceTypes.length === 0 ? <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-700">No active compliance types available.</p> : <select aria-label="Compliance Type" value={complianceForm.compliance_type_id} onChange={(event) => setComplianceForm((current) => ({ ...current, compliance_type_id: event.target.value }))} required className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm"><option value="">Select compliance type</option>{complianceTypes.map((type) => <option key={type.id} value={type.id}>{type.compliance_name}</option>)}</select>;
@@ -865,9 +892,16 @@ export default function ContractorDetailPage() {
   const bannerStyle = banner === "Compliant" ? "bg-emerald-100 text-emerald-700" : banner === "Expiring Soon" ? "bg-amber-100 text-amber-700" : banner === "Expired" ? "bg-[#7f1d1d] text-white" : banner === "Non-Compliant" ? "bg-red-100 text-red-700" : "bg-sky-100 text-sky-700";
 
   const followupAction = () => {
+    const request = ++followupCapabilityRequest.current;
+    setFollowupCapabilities(null);
+    void getFollowupCapabilities().then(result => {
+      if (request !== followupCapabilityRequest.current) return;
+      if (result.error || !result.data) setFollowupError(result.error?.message ?? "Unable to verify Follow-Up fields.");
+      else setFollowupCapabilities(result.data);
+    }).catch(() => { if (request === followupCapabilityRequest.current) setFollowupError("Unable to verify Follow-Up fields."); });
     setFollowupError(null);
     setEditingFollowup(null);
-    setFollowupForm({ followup_date: new Date().toISOString().slice(0, 10), followup_method: "Email", related_item: "", compliance_record_id: "", subject: "", description: "", notes: "", status: "Open", priority: "Normal", assigned_to: "" });
+    setFollowupForm({ followup_date: new Date().toISOString().slice(0, 10), followup_method: "Email", related_item: "", compliance_record_id: "", insurance_policy_id: "", subject: "", description: "", notes: "", status: "Open", priority: "Normal", assigned_to: "" });
     setFollowupModalOpen(true);
   };
   return <main className={styles.page}><div className={styles.content}>

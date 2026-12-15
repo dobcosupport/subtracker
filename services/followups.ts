@@ -96,6 +96,20 @@ async function getDashboardFollowups(includeClosed: boolean): Promise<{
 export const getOpenFollowups = () => getDashboardFollowups(false);
 export const getAllDashboardFollowups = () => getDashboardFollowups(true);
 
+export async function getFollowupCapabilities() {
+  const [identity, description, policy] = await Promise.all([
+    supabase.from("contractor_followups").select("priority,assigned_to").limit(1),
+    supabase.from("contractor_followups").select("description").limit(1),
+    supabase.from("contractor_followups").select("insurance_policy_id").limit(1),
+  ]);
+  const missing = (error: { code?: string; message: string } | null, fields: RegExp) =>
+    Boolean(error && ["42703", "PGRST204"].includes(error.code ?? "") && fields.test(error.message));
+  if (identity.error && !missing(identity.error, /priority|assigned_to/i)) return { data: null, error: { message: identity.error.message } };
+  if (description.error && !missing(description.error, /description/i)) return { data: null, error: { message: description.error.message } };
+  if (policy.error && !missing(policy.error, /insurance_policy_id/i)) return { data: null, error: { message: policy.error.message } };
+  return { data: { identity: !identity.error, description: !description.error, policy: !policy.error }, error: null };
+}
+
 export interface FollowupHistoryEntry {
   id: number;
   recorded_at: string;

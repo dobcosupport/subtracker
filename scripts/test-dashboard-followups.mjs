@@ -33,14 +33,15 @@ function serviceFixture(initial, metadataMissing = false, policyMissing = false,
     in(field, values) { this.filters.push((row) => values.includes(row[field])); this.statuses = values; return this; }
     eq(field, value) { this.filters.push((row) => row[field] === value); return this; }
     order(field, options) { this.orders.push({ field, ...options }); return this; }
+    limit() { return this; }
     range(start, end) { this.start = start; this.end = end; return this; }
     returns() { return this; }
     insert(value) { this.inserted = value; return this; }
     update(value) { this.updated = value; return this; }
     then(resolve, reject) {
       if (metadataMissing && this.columns?.includes("priority,")) return Promise.resolve({ data: null, error: { code: "42703", message: "column priority does not exist" } }).then(resolve, reject);
-      if (policyMissing && this.columns?.includes("insurance_policy_id,")) return Promise.resolve({ data: null, error: { code: "42703", message: "column insurance_policy_id does not exist" } }).then(resolve, reject);
-      if (descriptionMissing && this.columns?.includes("description,")) return Promise.resolve({ data: null, error: { code: "42703", message: "column description does not exist" } }).then(resolve, reject);
+      if (policyMissing && /(?:^|,)insurance_policy_id(?:,|$)/.test(this.columns ?? "")) return Promise.resolve({ data: null, error: { code: "42703", message: "column insurance_policy_id does not exist" } }).then(resolve, reject);
+      if (descriptionMissing && /(?:^|,)description(?:,|$)/.test(this.columns ?? "")) return Promise.resolve({ data: null, error: { code: "42703", message: "column description does not exist" } }).then(resolve, reject);
       if (reminderMissing && this.table === "contractor_followup_reminder_settings") return Promise.resolve({ data: null, error: { code: "PGRST205", message: "table unavailable" } }).then(resolve, reject);
       if (this.start === failAt) return Promise.resolve({ data: null, error: { message: "Synthetic read failure" } }).then(resolve, reject);
       if (this.inserted) rows.push({ id: 10000, created_at: "2026-10-01",
@@ -156,6 +157,18 @@ test("dashboard remains available before the description migration", async () =>
   assert.equal(result.error, null);
   assert.equal(result.notesAvailable, false);
   assert.equal(result.data[0].id, 1);
+});
+
+test("contractor creation detects optional follow-up fields without requiring existing rows", async () => {
+  const ready = await serviceFixture([]).service.getFollowupCapabilities();
+  assert.equal(ready.data.identity, true);
+  assert.equal(ready.data.description, true);
+  assert.equal(ready.data.policy, true);
+  const legacy = await serviceFixture([], true, false, false, true).service.getFollowupCapabilities();
+  assert.equal(legacy.data.identity, false);
+  assert.equal(legacy.data.description, false);
+  const noPolicy = await serviceFixture([], false, true).service.getFollowupCapabilities();
+  assert.equal(noPolicy.data.policy, false);
 });
 
 test("COI is available as a follow-up association", () => {

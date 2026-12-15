@@ -24,6 +24,7 @@ const tables = {
   contractors: [{ id: 1, company_name: "SYNTHETIC Related Item Contractor", active: true }],
   compliance_types: types,
   compliance_records: [record(100, 1, false, "67890"), record(101, 1, true, "12345"), record(102, 1, true, "54321"), record(200, 2, true, "ABC123456")],
+  mycoi_policies: [{ id: 51, contractor_id: 1, policy_line: "General Liability", expiration_date: "2027-01-01", active: true, is_current: true, vendor: { contractor_id: 1, active: true } }],
   contractor_followups: [{
     id: 5, contractor_id: 1, compliance_type_id: null, insurance_item_key: null, compliance_record_id: 100,
     followup_date: "2026-10-08", followup_method: "Email", subject: "SYNTHETIC legacy", notes: null,
@@ -85,7 +86,7 @@ try {
     assert.ok(["GET", "HEAD"].includes(request.method()), "Unexpected mutation blocked");
     let rows = tables[table] ?? [];
     for (const [key, value] of url.searchParams) {
-      if (value.startsWith("eq.")) rows = rows.filter((row) => String(row[key]) === value.slice(3));
+      if (value.startsWith("eq.")) rows = rows.filter((row) => String(key === "vendor.active" ? row.vendor?.active : row[key]) === value.slice(3));
       if (value.startsWith("neq.")) rows = rows.filter((row) => String(row[key]) !== value.slice(4));
       if (value.startsWith("in.(")) rows = rows.filter((row) => value.slice(4, -1).split(",").includes(String(row[key])));
     }
@@ -190,10 +191,26 @@ try {
     const subject = `SYNTHETIC category ${label}`;
     await page.getByRole("button", { name: "+ Add Follow-Up", exact: true }).first().click();
     await related.selectOption(value);
+    if (value === "insurance:general_liability") {
+      const policy = page.getByLabel("Specific Insurance Policy (Optional)");
+      await policy.locator('option[value="51"]').waitFor({ state: "attached" });
+      await policy.selectOption("51");
+    }
+    if (!value) {
+      await page.getByLabel("Description", { exact: true }).fill("Created from contractor page");
+      await page.getByLabel("Priority", { exact: true }).selectOption("High");
+      await page.getByLabel("Assigned To", { exact: true }).selectOption(otherUserId);
+    }
     assert.equal(await specific.count(), value.startsWith("compliance:") ? 1 : 0);
     if (value === "compliance:3") assert.equal(await specific.locator("optgroup").count(), 0);
     await page.getByRole("textbox", { name: "Subject", exact: true }).fill(subject);
     await save(false);
+    if (value === "insurance:general_liability") assert.equal(writes.at(-1).insurance_policy_id, 51);
+    if (!value) {
+      assert.equal(writes.at(-1).description, "Created from contractor page");
+      assert.equal(writes.at(-1).priority, "High");
+      assert.equal(writes.at(-1).assigned_to, otherUserId);
+    }
     await page.getByRole("tab", { name: "Follow-Ups", exact: true }).click();
     await page.getByRole("row").filter({ hasText: subject }).getByRole("cell", { name: label, exact: true }).waitFor();
     await page.reload();
