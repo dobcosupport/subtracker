@@ -230,5 +230,12 @@ export async function updateFollowup(
   };
 }
 
+export async function updateFollowupStatus(id: number, status: FollowupStatus): Promise<{ error: { message: string } | null }> {
+  const { error, count } = await supabase.from("contractor_followups")
+    .update({ status }, { count: "exact" }).eq("id", id).select("id");
+  if (error) return { error: { message: error.message } };
+  return { error: count === 1 ? null : { message: "Follow-up was not updated. It may no longer exist or you may not have permission to edit it." } };
+}
+
 export const followupMethods: FollowupMethod[] = ["Email", "Phone", "Meeting", "Text", "Other"];
 export const followupStatuses: FollowupStatus[] = ["Open", "Waiting Response", "Resolved", "Closed"];

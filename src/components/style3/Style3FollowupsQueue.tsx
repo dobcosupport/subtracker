@@ -4,7 +4,7 @@ import Link from "next/link";
 import FollowupEmailSent from "@/components/FollowupEmailSent";
 import FollowupReminders from "@/components/FollowupReminders";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createFollowup, followupMethods, followupStatuses, getFollowupHistory, searchFollowupContractors, updateFollowup, type DashboardFollowup, type FollowupHistoryEntry } from "@/services/followups";
+import { createFollowup, followupMethods, followupStatuses, getFollowupHistory, searchFollowupContractors, updateFollowup, updateFollowupStatus, type DashboardFollowup, type FollowupHistoryEntry } from "@/services/followups";
 import { getComplianceHistoryForContractor, getComplianceTypes } from "@/services/compliance";
 import { getMycoiPolicies, type MycoiCoveragePolicy } from "@/services/insurance";
 import { followupRecordLabel, insuranceRelatedItems } from "@/lib/followup-related-item";
@@ -51,6 +51,8 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   const [showClosed, setShowClosed] = useState(false);
   const [editing, setEditing] = useState<DashboardFollowup | null>(null);
   const [saving, setSaving] = useState(false);
+  const [statusSaving, setStatusSaving] = useState<number | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [contractorSearch, setContractorSearch] = useState("");
   const [contractors, setContractors] = useState<{ id: number; company_name: string }[]>([]);
@@ -191,6 +193,16 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
     } catch (reason) { setSaveError(reason instanceof Error ? reason.message : "Unable to save follow-up."); }
     finally { setSaving(false); }
   };
+  const changeStatus = async (row: DashboardFollowup) => {
+    if (!canEdit || statusSaving !== null) return;
+    setStatusSaving(row.id); setStatusError(null);
+    try {
+      const result = await updateFollowupStatus(row.id, row.status === "Resolved" || row.status === "Closed" ? "Open" : "Resolved");
+      if (result.error) throw new Error(result.error.message);
+      reload();
+    } catch (reason) { setStatusError(reason instanceof Error ? reason.message : "Unable to update Follow-Up status."); }
+    finally { setStatusSaving(null); }
+  };
   return <>
     <Style3SummaryCards label="Follow-up overview" items={items} selected={filter} onSelect={(value) => { setShowClosed(false); setFilter(value); }} unavailable={unavailable} />
     <section className={shared.surface} aria-labelledby="followups-queue-heading">
@@ -207,6 +219,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
       </div>
       {!loading && !error && !identityAvailable ? <p className={shared.description}>Priority and assignment are unavailable until the Follow-Up identity migration is applied.</p> : null}
       {linkError ? <p role="alert" className={shared.error}>{linkError}</p> : null}
+      {statusError ? <p role="alert" className={shared.error}>{statusError}</p> : null}
       {error ? <p role="alert" className={`${shared.empty} ${shared.error}`}>{error}</p>
         : loading ? <p role="status" className={shared.empty}>Loading open follow-ups...</p>
         : !rows.length ? <p className={shared.empty}>{showClosed ? "No completed follow-ups." : filter === "open" ? "No open follow-ups." : "No follow-ups in this view."}</p>
@@ -226,7 +239,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
             <td>{identityAvailable ? row.assigned_to ? users.find(user => user.id === row.assigned_to)?.name ?? "Unavailable user" : "Unassigned" : "Unavailable"}</td>
             <td>{identityAvailable ? users.find(user => user.id === row.created_by)?.name ?? "Unknown" : "Unavailable"}</td>
             <td><span className={`${shared.badge} ${row.status === "Waiting Response" ? shared.yellow : shared.blue}`}>{row.status}</span></td>
-            <td><div className="flex flex-wrap gap-2">{canEdit ? <button type="button" className={styles.compactButton} onClick={() => { setSaveError(null); setEditing(row); }}>Edit</button> : null}{identityAvailable ? <><button type="button" className={styles.compactButton} onClick={() => { setHistory(null); setHistoryError(null); setHistoryId(row.id); }}>History</button><button type="button" className={styles.compactButton} onClick={() => setReminderId(row.id)}>Reminders</button></> : null}<Link prefetch={false} href={`/contractors/${row.contractor_id}`} className={styles.compactButton}>Open Company</Link></div></td>
+            <td><div className="flex flex-wrap gap-2">{canEdit ? <><button type="button" className={styles.compactButton} onClick={() => { setSaveError(null); setEditing(row); }}>Edit</button><button type="button" className={styles.compactButton} disabled={statusSaving !== null} onClick={() => void changeStatus(row)}>{row.status === "Resolved" || row.status === "Closed" ? "Reopen" : "Complete"}</button></> : null}{identityAvailable ? <><button type="button" className={styles.compactButton} onClick={() => { setHistory(null); setHistoryError(null); setHistoryId(row.id); }}>History</button><button type="button" className={styles.compactButton} onClick={() => setReminderId(row.id)}>Reminders</button></> : null}<Link prefetch={false} href={`/contractors/${row.contractor_id}`} className={styles.compactButton}>Open Company</Link></div></td>
           </tr>)}</tbody>
         </table></div>}
       {!unavailable && !showClosed ? <footer className={styles.queueFooter}><span>{undated ? `${undated} undated items remain in Open.` : "Dates use your local calendar day."}</span>

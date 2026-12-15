@@ -453,6 +453,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     assert.equal(await page.getByRole("cell", { name: "NJ PWC", exact: true }).count(), 2);
     assert.equal(await page.getByRole("cell", { name: "Off", exact: true }).count(), 2);
     assert.equal(await page.getByRole("button", { name: "Edit", exact: true }).count(), 0, "view access alone does not permit editing");
+    assert.equal(await page.getByRole("button", { name: "Complete", exact: true }).count(), 0, "view access alone does not permit status changes");
     assert.equal(await page.getByRole("button", { name: "Add Follow-Up" }).count(), 0, "view access alone does not permit creation");
     await page.getByRole("button", { name: "History", exact: true }).first().click();
     const historyDialog = page.getByRole("dialog", { name: "Follow-Up History" });
@@ -528,6 +529,14 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     assert.equal(rows.at(-1).compliance_record_id, null);
     assert.equal(rows.at(-1).insurance_item_key, "general_liability");
     assert.equal(rows.at(-1).insurance_policy_id, 51);
+    await page.goto(`${origin}/?page=followups&edit=allowed`);
+    const newRow = page.getByRole("row").filter({ hasText: "Synthetic new follow-up" });
+    await newRow.getByRole("button", { name: "Complete", exact: true }).click();
+    await page.getByRole("button", { name: "Show completed" }).click();
+    await newRow.getByRole("button", { name: "Reopen", exact: true }).click();
+    await page.getByText("No completed follow-ups.").waitFor();
+    assert.equal(rows.at(-1).status, "Open");
+    assert.equal(rows.at(-1).insurance_policy_id, 51, "status-only updates preserve the policy link");
     await page.goto(`${origin}/?page=followups&followup=1`);
     await page.locator("#followup-1").waitFor();
     await page.waitForFunction(() => document.activeElement?.id === "followup-1");
