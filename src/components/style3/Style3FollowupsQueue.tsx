@@ -49,6 +49,8 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
 }) {
   const [filter, setFilter] = useState<FollowupQueueFilter>("open");
   const [showClosed, setShowClosed] = useState(false);
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<"date-asc" | "date-desc" | "company" | "subject">("date-asc");
   const [editing, setEditing] = useState<DashboardFollowup | null>(null);
   const [saving, setSaving] = useState(false);
   const [statusSaving, setStatusSaving] = useState<number | null>(null);
@@ -79,14 +81,15 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   const contractorId = editing?.contractor_id;
   useEffect(() => {
     if (loading || error || linkHandled.current) return;
-    linkHandled.current = true;
     const value = new URLSearchParams(window.location.search).get("followup");
-    if (!value) return;
+    if (!value) { linkHandled.current = true; return; }
     const id = /^[1-9]\d*$/.test(value) ? Number(value) : NaN;
     const row = Number.isSafeInteger(id) ? followups.find(item => item.id === id) : undefined;
     const timer = window.setTimeout(() => {
+      linkHandled.current = true;
       if (!row) { setLinkError("The requested Follow-Up is unavailable."); return; }
       setFilter("open");
+      setSearch("");
       setShowClosed(row.status === "Resolved" || row.status === "Closed");
       setLinkedFollowup(row.id);
     }, 0);
@@ -161,7 +164,17 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   const today = useSyncExternalStore(subscribeDate, currentDate, serverDate);
   const unavailable = loading || error !== null || !today;
   const items = cards.map(item => ({ ...item, value: followups.filter(row => matchesFollowupFilter(row, item.key, today)).length }));
-  const rows = followups.filter(row => showClosed ? row.status === "Resolved" || row.status === "Closed" : matchesFollowupFilter(row, filter, today));
+  const term = search.trim().toLocaleLowerCase();
+  const rows = followups.filter(row => (showClosed ? row.status === "Resolved" || row.status === "Closed" : matchesFollowupFilter(row, filter, today))
+    && (!term || [row.contractor.company_name, row.subject, row.notes ?? "", relatedLabel(row), row.status,
+      users.find(user => user.id === row.assigned_to)?.name ?? "", users.find(user => user.id === row.created_by)?.name ?? ""]
+      .some(value => value.toLocaleLowerCase().includes(term)))).sort((left, right) => {
+    if (sort === "company") return left.contractor.company_name.localeCompare(right.contractor.company_name) || left.id - right.id;
+    if (sort === "subject") return left.subject.localeCompare(right.subject) || left.id - right.id;
+    if (!left.followup_date || !right.followup_date) return left.followup_date ? -1 : right.followup_date ? 1 : left.id - right.id;
+    const order = left.followup_date.localeCompare(right.followup_date);
+    return (sort === "date-desc" ? -order : order) || left.id - right.id;
+  });
   const undated = followups.filter(row => matchesFollowupFilter(row, "open", today) && !row.followup_date).length;
   const linkedTypeId = editing?.compliance_type_id ?? (relatedLoadedFor === contractorId ? relatedRecords.find(record => record.id === editing?.compliance_record_id)?.compliance_type_id : undefined);
   const relatedValue = editing?.insurance_item_key ? `insurance:${editing.insurance_item_key}`
@@ -214,6 +227,8 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
         setEditing({ id: 0, contractor_id: 0, contractor: { company_name: "" }, followup_date: localCalendarDate(), followup_method: "Email", compliance_record_id: null, compliance_type_id: null, insurance_item_key: null, subject: "", notes: null, status: "Open", created_at: "", ...(identityAvailable ? { priority: "Normal", assigned_to: null } : {}) });
       }}>Add Follow-Up</button> : null}<button type="button" className={styles.compactButton} disabled={loading} onClick={reload}>Refresh Follow-Ups</button></div></div>
       <div className={styles.filterBar}><span aria-live="polite">{showClosed ? "Completed follow-ups" : filterLabels[filter]}{!unavailable ? ` \u00b7 ${rows.length.toLocaleString()} items` : ""}</span>
+        <input type="search" aria-label="Search Follow-Ups" className={styles.search} style={{ maxWidth: 240 }} value={search} onChange={event => setSearch(event.target.value)} placeholder="Search Follow-Ups" />
+        <label>Sort by <select aria-label="Sort Follow-Ups" className={shared.input} value={sort} onChange={event => setSort(event.target.value as typeof sort)}><option value="date-asc">Due date: earliest</option><option value="date-desc">Due date: latest</option><option value="company">Company</option><option value="subject">Subject</option></select></label>
         <button type="button" className={styles.compactButton} onClick={() => { setShowClosed(!showClosed); setFilter("open"); }}>{showClosed ? "Show open" : "Show completed"}</button>
         {!showClosed && filter !== "open" ? <button type="button" className={styles.compactButton} onClick={() => setFilter("open")}>Show all open</button> : null}
       </div>

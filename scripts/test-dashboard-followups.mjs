@@ -452,6 +452,12 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     await page.getByText("Follow-up 1", { exact: true }).waitFor();
     assert.equal(await page.getByRole("cell", { name: "NJ PWC", exact: true }).count(), 2);
     assert.equal(await page.getByRole("cell", { name: "Off", exact: true }).count(), 2);
+    await page.getByLabel("Search Follow-Ups").fill("follow-up 2");
+    await page.getByText("Follow-up 2", { exact: true }).waitFor();
+    assert.equal(await page.getByText("Follow-up 1", { exact: true }).count(), 0);
+    await page.getByLabel("Search Follow-Ups").fill("");
+    await page.getByLabel("Sort Follow-Ups").selectOption("subject");
+    assert.equal(await page.locator("tbody tr").first().getByText("Follow-up 1", { exact: true }).count(), 1);
     assert.equal(await page.getByRole("button", { name: "Edit", exact: true }).count(), 0, "view access alone does not permit editing");
     assert.equal(await page.getByRole("button", { name: "Complete", exact: true }).count(), 0, "view access alone does not permit status changes");
     assert.equal(await page.getByRole("button", { name: "Add Follow-Up" }).count(), 0, "view access alone does not permit creation");
