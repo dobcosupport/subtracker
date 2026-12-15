@@ -97,11 +97,11 @@ function FollowupsQueue({ page, canAdd, canEdit, canViewInsurance }: { page: boo
             : !followups.length ? <p className="p-5 text-sm text-slate-500">No open follow-ups.</p>
             : <table className="min-w-full border-collapse text-left">
               <thead className="bg-slate-50"><tr>
-                {["Company Name", "Follow-Up Item", "Follow-Up Date", "Email Sent", "Status", "Company"].map((heading) =>
+                {["Company Name", "Follow-Up Item", "Follow-Up Date", "Email Sent", "Status"].map((heading) =>
                   <th key={heading} className="border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-700">{heading}</th>)}
               </tr></thead>
               <tbody>{followups.map((followup) => <tr key={followup.id} className="align-top hover:bg-slate-50/80">
-                <td className="border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800">{followup.contractor.company_name}</td>
+                <td className="border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800"><Link prefetch={false} href={`/contractors/${followup.contractor_id}`} className="text-indigo-600 hover:underline">{followup.contractor.company_name}</Link></td>
                 <td className="border border-slate-200 px-4 py-3 text-sm text-slate-700">
                   <p className="font-medium">{followup.subject}</p>
                   {followup.notes ? <p className="mt-1 whitespace-pre-wrap text-slate-500">{followup.notes}</p> : null}
@@ -109,9 +109,7 @@ function FollowupsQueue({ page, canAdd, canEdit, canViewInsurance }: { page: boo
                 <td className="whitespace-nowrap border border-slate-200 px-4 py-3 text-sm text-slate-600">{followup.followup_date || "No date"}</td>
                 <td className="border border-slate-200 px-4 py-3"><FollowupEmailSent origin={followup.email_origin} /></td>
                 <td className="whitespace-nowrap border border-slate-200 px-4 py-3 text-sm text-slate-600">{followup.status}</td>
-                <td className="whitespace-nowrap border border-slate-200 px-4 py-3 text-sm">
-                  <Link href={`/contractors/${followup.contractor_id}`} className="text-indigo-600 hover:underline">Open Company</Link>
-                </td>
+
               </tr>)}</tbody>
             </table>}
         </div>

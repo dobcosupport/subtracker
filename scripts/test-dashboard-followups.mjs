@@ -432,7 +432,8 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     const dialog = page.getByRole("dialog", { name: "Open Follow-Ups", exact: true });
     await dialog.getByText("Follow-up 2", { exact: true }).waitFor();
     assert.equal(await dialog.locator("tbody tr").count(), 2, "multiple items for the same company remain separate");
-    assert.equal(await dialog.getByRole("link", { name: "Open Company" }).first().getAttribute("href"), "/contractors/17");
+    assert.equal(await dialog.getByRole("link", { name: "Company 17", exact: true }).first().getAttribute("href"), "/contractors/17");
+    assert.equal(await dialog.getByRole("link", { name: "Open Company" }).count(), 0, "Open Company is not duplicated beside the company name");
     assert.equal(await dialog.getByText("Company 18", { exact: true }).count(), 0, "closed-history-only company is absent");
     assert.match(await dialog.innerText(), /Waiting Response/);
     rows.push(followup(4));
