@@ -22,6 +22,7 @@ function FollowupsQueue({ page, canAdd, canEdit, canViewInsurance }: { page: boo
   const [loading, setLoading] = useState(true);
   const [identityAvailable, setIdentityAvailable] = useState(false);
   const [insurancePolicyAvailable, setInsurancePolicyAvailable] = useState(false);
+  const [notesAvailable, setNotesAvailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const request = useRef(0);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -37,6 +38,7 @@ function FollowupsQueue({ page, canAdd, canEdit, canViewInsurance }: { page: boo
         setFollowups(result.data);
         setIdentityAvailable(Boolean(result.identityAvailable));
         setInsurancePolicyAvailable(Boolean(result.insurancePolicyAvailable));
+        setNotesAvailable(Boolean(result.notesAvailable));
         setError(null);
       }
     }, (reason: unknown) => {
@@ -78,7 +80,7 @@ function FollowupsQueue({ page, canAdd, canEdit, canViewInsurance }: { page: boo
     };
   }, [open]);
 
-  if (page) return <Style3FollowupsQueue followups={followups} loading={loading} error={error} reload={reload} canAdd={canAdd} canEdit={canEdit} identityAvailable={identityAvailable} insurancePolicyAvailable={insurancePolicyAvailable} canViewInsurance={canViewInsurance} />;
+  if (page) return <Style3FollowupsQueue followups={followups} loading={loading} error={error} reload={reload} canAdd={canAdd} canEdit={canEdit} identityAvailable={identityAvailable} insurancePolicyAvailable={insurancePolicyAvailable} notesAvailable={notesAvailable} canViewInsurance={canViewInsurance} />;
 
   const contents = <div className="flex max-h-[90dvh] flex-col">
         <header className="flex shrink-0 items-center justify-between gap-4 border-b border-slate-200 px-5 py-4">

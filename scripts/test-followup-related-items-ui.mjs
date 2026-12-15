@@ -26,9 +26,11 @@ const tables = {
   contractor_followups: [{
     id: 5, contractor_id: 1, compliance_type_id: null, insurance_item_key: null, compliance_record_id: 100,
     followup_date: "2026-10-08", followup_method: "Email", subject: "SYNTHETIC legacy", notes: null,
+    description: "Original description",
     priority: "High", created_by: user.id, assigned_to: user.id,
     status: "Open", created_at: "2026-10-08T12:00:00Z", updated_at: "2026-10-08T12:00:00Z",
   }],
+  contractor_followup_notes: [],
 };
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
@@ -59,6 +61,11 @@ try {
     if (url.pathname.startsWith("/auth/")) return route.fulfill({ json: user });
     const table = url.pathname.split("/").at(-1);
     if (["POST", "PATCH"].includes(request.method())) {
+      if (table === "contractor_followup_notes" && request.method() === "POST") {
+        const note = { id: tables.contractor_followup_notes.length + 1, ...request.postDataJSON(), created_by: user.id, created_at: "2026-12-01T12:00:00Z" };
+        tables.contractor_followup_notes.push(note);
+        return route.fulfill({ json: { id: note.id } });
+      }
       assert.equal(table, "contractor_followups", "All writes are synthetic follow-ups only");
       if (failSave) return route.fulfill({ status: 403, json: { message: "SYNTHETIC save denied" } });
       const payload = request.postDataJSON();
@@ -109,6 +116,7 @@ try {
   await active.getByRole("button", { name: "View/Edit Follow-Up", exact: true }).focus();
   await page.keyboard.press("Enter");
   assert.equal(await related.inputValue(), "compliance:1");
+  await page.getByLabel("Description", { exact: true }).fill("Updated contractor description");
   assert.equal(await specific.inputValue(), "100");
   assert.match(await specific.locator("option:checked").textContent(), /67890 \(Historical\)/);
   assert.match(await specific.locator('option[value="101"]').textContent(), /NJ PWC - 12345 - Expires 12\/31\/2026/);
@@ -157,7 +165,15 @@ try {
   await page.getByRole("tab", { name: "Follow-Ups", exact: true }).click();
   const identityRow = page.getByRole("row").filter({ hasText: "SYNTHETIC legacy" });
   await identityRow.getByRole("cell", { name: "High", exact: true }).waitFor();
+  assert.match(await identityRow.innerText(), /Updated contractor description/);
   assert.equal(await identityRow.getByRole("cell", { name: "Synthetic User", exact: true }).count(), 2);
+  await identityRow.getByRole("button", { name: "Notes", exact: true }).click();
+  const notesDialog = page.getByRole("dialog", { name: "Follow-Up Notes" });
+  await notesDialog.getByText("No notes recorded.").waitFor();
+  await notesDialog.getByLabel("Add note").fill("Contractor-page note");
+  await notesDialog.getByRole("button", { name: "Add Note" }).click();
+  await notesDialog.getByText("Contractor-page note").waitFor();
+  await notesDialog.getByRole("button", { name: "Close" }).click();
   const categories = [
     ["", "General Follow-Up"],
     ...types.map((type) => [`compliance:${type.id}`, type.compliance_name]),

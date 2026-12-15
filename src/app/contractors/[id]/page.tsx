@@ -236,6 +236,7 @@ import ComplianceHistory from "@/components/contractors/ComplianceHistory";
 import ContractorProjectAssignments, { projectOwnership } from "@/components/contractors/ContractorProjectAssignments";
 import { createFollowup, followupMethods, followupStatuses, getFollowupsForContractor, updateFollowup } from "@/services/followups";
 import FollowupEmailSent from "@/components/FollowupEmailSent";
+import FollowupNotes from "@/components/FollowupNotes";
 import { followupRecordLabel, followupRelationshipPayload, getFollowupRelatedLabel, getFollowupRelatedValue, insuranceRelatedItems } from "@/lib/followup-related-item";
 import { getProjects } from "@/services/projects";
 import { assignTieredSub, deactivateTieredSub, getAvailableTieredSubContractors, getTieredParentsForContractor, getTieredSubHistoryForContractor, getTieredSubsForContractor } from "@/services/tieredSubs";
@@ -322,9 +323,10 @@ export default function ContractorDetailPage() {
   const [complianceForm, setComplianceForm] = useState({ compliance_type_id: "", registration_number: "", effective_date: "", expiration_date: "" });
   const [complianceError, setComplianceError] = useState<string | null>(null);
   const [followupModalOpen, setFollowupModalOpen] = useState(false);
-  const [followupForm, setFollowupForm] = useState({ followup_date: new Date().toISOString().slice(0, 10), followup_method: "Email", related_item: "", compliance_record_id: "", subject: "", notes: "", status: "Open" });
+  const [followupForm, setFollowupForm] = useState({ followup_date: new Date().toISOString().slice(0, 10), followup_method: "Email", related_item: "", compliance_record_id: "", subject: "", description: "", notes: "", status: "Open" });
   const [followupError, setFollowupError] = useState<string | null>(null);
   const [editingFollowup, setEditingFollowup] = useState<ContractorFollowup | null>(null);
+  const [followupNotesId, setFollowupNotesId] = useState<number | null>(null);
   const [followupStatusFilter, setFollowupStatusFilter] = useState<FollowupStatus | null>(null);
   const [availableCompanies, setAvailableCompanies] = useState<Contractor[]>([]);
   const [tieredSubs, setTieredSubs] = useState<TieredSubRecord[]>([]);
@@ -767,7 +769,7 @@ export default function ContractorDetailPage() {
     }
     const clearPolicy = editingFollowup && "insurance_policy_id" in editingFollowup
       && followupForm.related_item !== getFollowupRelatedValue(editingFollowup, records);
-    const payload = { ...relationship, ...(clearPolicy ? { insurance_policy_id: null } : {}), followup_date: followupForm.followup_date, followup_method: followupForm.followup_method as ContractorFollowup["followup_method"], subject: followupForm.subject.trim(), notes: followupForm.notes.trim() || null, status: followupForm.status as ContractorFollowup["status"] };
+    const payload = { ...relationship, ...(clearPolicy ? { insurance_policy_id: null } : {}), ...(editingFollowup && "description" in editingFollowup ? { description: followupForm.description.trim() || null } : {}), followup_date: followupForm.followup_date, followup_method: followupForm.followup_method as ContractorFollowup["followup_method"], subject: followupForm.subject.trim(), notes: followupForm.notes.trim() || null, status: followupForm.status as ContractorFollowup["status"] };
     const { data: savedFollowups, error: saveError } = editingFollowup
       ? await updateFollowup(editingFollowup.id, payload)
       : await createFollowup({ contractor_id: contractorId, ...payload });
@@ -782,14 +784,14 @@ export default function ContractorDetailPage() {
       setFollowups((current) => [savedFollowup, ...current.filter((followup) => followup.id !== savedFollowup.id)]
         .sort((left, right) => right.followup_date.localeCompare(left.followup_date) || right.created_at.localeCompare(left.created_at)));
     }
-    setFollowupForm({ followup_date: new Date().toISOString().slice(0, 10), followup_method: "Email", related_item: "", compliance_record_id: "", subject: "", notes: "", status: "Open" });
+    setFollowupForm({ followup_date: new Date().toISOString().slice(0, 10), followup_method: "Email", related_item: "", compliance_record_id: "", subject: "", description: "", notes: "", status: "Open" });
     setEditingFollowup(null);
     setFollowupModalOpen(false);
     setSuccess(editingFollowup ? "Follow-up updated successfully." : "Follow-up added successfully.");
     await loadDetails(true);
     setSaving(false);
   };
-  const openFollowupEdit = (followup: ContractorFollowup) => { setEditingFollowup(followup); setFollowupForm({ followup_date: followup.followup_date, followup_method: followup.followup_method, related_item: getFollowupRelatedValue(followup, records), compliance_record_id: followup.compliance_record_id ? String(followup.compliance_record_id) : "", subject: followup.subject, notes: followup.notes ?? "", status: followup.status }); setFollowupError(null); setFollowupModalOpen(true); };
+  const openFollowupEdit = (followup: ContractorFollowup) => { setEditingFollowup(followup); setFollowupForm({ followup_date: followup.followup_date, followup_method: followup.followup_method, related_item: getFollowupRelatedValue(followup, records), compliance_record_id: followup.compliance_record_id ? String(followup.compliance_record_id) : "", subject: followup.subject, description: followup.description ?? "", notes: followup.notes ?? "", status: followup.status }); setFollowupError(null); setFollowupModalOpen(true); };
   const changeFollowupRelatedItem = (value: string) => {
     if (value === followupForm.related_item) return;
     if ((followupForm.compliance_record_id || editingFollowup?.insurance_policy_id) && !window.confirm("Changing Related Item will clear the selected specific record. Continue?")) return;
@@ -849,6 +851,7 @@ export default function ContractorDetailPage() {
       </div>
       {followupRelatedFields}
       <div><label htmlFor="followup_subject" className="mb-1 block text-sm font-medium text-slate-700">Subject</label><input id="followup_subject" value={followupForm.subject} onChange={(event) => setFollowupForm((current) => ({ ...current, subject: event.target.value }))} required className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" /></div>
+      {editingFollowup && "description" in editingFollowup ? <div><label htmlFor="followup_description" className="mb-1 block text-sm font-medium text-slate-700">Description</label><textarea id="followup_description" rows={3} value={followupForm.description} onChange={(event) => setFollowupForm((current) => ({ ...current, description: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" /></div> : null}
       <div><label htmlFor="followup_notes" className="mb-1 block text-sm font-medium text-slate-700">Notes</label><textarea id="followup_notes" rows={4} value={followupForm.notes} onChange={(event) => setFollowupForm((current) => ({ ...current, notes: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" /></div>
       {followupError ? <p role="alert" className="text-sm text-red-600">{followupError}</p> : null}
       <div className="flex justify-end gap-3"><button type="button" onClick={() => { setFollowupModalOpen(false); setEditingFollowup(null); }} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm">Cancel</button><button type="submit" disabled={saving || complianceTypesLoading} className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm text-white">{saving ? "Saving..." : editingFollowup ? "Save Changes" : "Save Follow-Up"}</button></div>
@@ -861,7 +864,7 @@ export default function ContractorDetailPage() {
   const followupAction = () => {
     setFollowupError(null);
     setEditingFollowup(null);
-    setFollowupForm({ followup_date: new Date().toISOString().slice(0, 10), followup_method: "Email", related_item: "", compliance_record_id: "", subject: "", notes: "", status: "Open" });
+    setFollowupForm({ followup_date: new Date().toISOString().slice(0, 10), followup_method: "Email", related_item: "", compliance_record_id: "", subject: "", description: "", notes: "", status: "Open" });
     setFollowupModalOpen(true);
   };
   return <main className={styles.page}><div className={styles.content}>
@@ -967,7 +970,7 @@ export default function ContractorDetailPage() {
             <div className={styles.panelHeading}><div><h2 id="followups-heading">Contractor Follow-Ups</h2><p className={styles.muted}>Follow-up records for this contractor.</p></div><button type="button" onClick={followupAction} className={styles.primaryButton}>+ Add Follow-Up</button></div>
             <div className="my-3 flex flex-wrap gap-2"><button type="button" aria-pressed={!followupStatusFilter} className={styles.outlineButton} onClick={() => setFollowupStatusFilter(null)}>All ({followups.length})</button>{followupStatuses.map((status) => <button key={status} type="button" aria-pressed={followupStatusFilter === status} className={styles.outlineButton} onClick={() => setFollowupStatusFilter(status)}>{status} ({followupSummary[status]})</button>)}</div>
             <div className="overflow-x-auto"><table className={styles.historyTable}><thead><tr>{["Follow-Up Date", "Email Sent", "Method", "Subject", "Related Item", "Priority", "Assigned To", "Created By", "Status", "Notes", "Actions"].map((heading) => <th key={heading}>{heading}</th>)}</tr></thead><tbody>{filteredFollowups.map((followup) => <tr key={followup.id}>
-              <td className="whitespace-nowrap">{followup.followup_date}</td><td><FollowupEmailSent origin={followup.email_origin} /></td><td>{followup.followup_method}</td><td className="font-semibold">{followup.subject}</td><td>{getFollowupRelatedLabel(followup, records, complianceTypes)}</td><td>{followup.priority ?? "Unavailable"}</td><td>{followup.priority === undefined ? "Unavailable" : followup.assigned_to ? followupUsers.find(user => user.id === followup.assigned_to)?.name ?? "Unavailable user" : "Unassigned"}</td><td>{followup.priority === undefined ? "Unavailable" : followupUsers.find(user => user.id === followup.created_by)?.name ?? "Unknown"}</td><td>{followup.status}</td><td>{followup.notes || "—"}</td><td><button type="button" onClick={() => openFollowupEdit(followup)} className="text-xs font-semibold text-blue-700">View/Edit</button></td>
+              <td className="whitespace-nowrap">{followup.followup_date}</td><td><FollowupEmailSent origin={followup.email_origin} /></td><td>{followup.followup_method}</td><td className="font-semibold">{followup.subject}{followup.description ? <p className="font-normal">{followup.description}</p> : null}</td><td>{getFollowupRelatedLabel(followup, records, complianceTypes)}</td><td>{followup.priority ?? "Unavailable"}</td><td>{followup.priority === undefined ? "Unavailable" : followup.assigned_to ? followupUsers.find(user => user.id === followup.assigned_to)?.name ?? "Unavailable user" : "Unassigned"}</td><td>{followup.priority === undefined ? "Unavailable" : followupUsers.find(user => user.id === followup.created_by)?.name ?? "Unknown"}</td><td>{followup.status}</td><td>{followup.notes || "—"}</td><td><button type="button" onClick={() => openFollowupEdit(followup)} className="text-xs font-semibold text-blue-700">View/Edit</button>{"description" in followup ? <button type="button" onClick={() => setFollowupNotesId(followup.id)} className="ml-2 text-xs font-semibold text-blue-700">Notes</button> : null}</td>
             </tr>)}</tbody></table>{filteredFollowups.length === 0 ? <p className="py-5 text-center text-xs text-slate-500">No follow-ups found.</p> : null}</div>
           </section>
         </div>
@@ -1024,6 +1027,7 @@ export default function ContractorDetailPage() {
         <section className={`${styles.panel} rounded-xl border p-4`}><h2 className={styles.railHeading}><Style3Icon name="Calendar" />Last Follow-Up</h2>{lastFollowup ? <div className={styles.lastFollowup}><p>Date: {lastFollowup.followup_date}</p><FollowupEmailSent origin={lastFollowup.email_origin} label /><p>Method: {lastFollowup.followup_method}</p><p className="break-words">Subject: {lastFollowup.subject}</p><button type="button" onClick={() => openFollowupEdit(lastFollowup)} className="pt-2 text-xs font-semibold text-blue-700">View/Edit Follow-Up →</button></div> : <p className={`${styles.muted} mt-3`}>No follow-ups recorded.</p>}</section>
       </aside>
     </div>    {followupModal}
+    {followupNotesId !== null ? <FollowupNotes followupId={followupNotesId} canEdit={profile.system_administrator || Boolean(profile.permissions.find(permission => permission.module === "followups")?.can_edit)} users={followupUsers} onClose={() => setFollowupNotesId(null)} /> : null}
     {complianceModal}
     {editing ?
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4">

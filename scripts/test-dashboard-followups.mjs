@@ -18,11 +18,12 @@ const followup = (id, status = "Open", contractorId = 17, date = "2026-10-01") =
   related_type: { compliance_name: "NJ PWC" },
   insurance_policy_id: null,
   priority: "Normal", created_by: "user-1", assigned_to: null,
+  description: "Synthetic description",
   subject: `Follow-up ${id}`, notes: `Notes ${id}`, created_at: "2026-10-01T12:00:00Z",
   contractor: { company_name: `Company ${contractorId}` },
 });
 
-function serviceFixture(initial, metadataMissing = false, policyMissing = false, reminderMissing = false) {
+function serviceFixture(initial, metadataMissing = false, policyMissing = false, reminderMissing = false, descriptionMissing = false) {
   const rows = structuredClone(initial);
   const calls = [];
   let failAt = null;
@@ -39,6 +40,7 @@ function serviceFixture(initial, metadataMissing = false, policyMissing = false,
     then(resolve, reject) {
       if (metadataMissing && this.columns?.includes("priority,")) return Promise.resolve({ data: null, error: { code: "42703", message: "column priority does not exist" } }).then(resolve, reject);
       if (policyMissing && this.columns?.includes("insurance_policy_id,")) return Promise.resolve({ data: null, error: { code: "42703", message: "column insurance_policy_id does not exist" } }).then(resolve, reject);
+      if (descriptionMissing && this.columns?.includes("description,")) return Promise.resolve({ data: null, error: { code: "42703", message: "column description does not exist" } }).then(resolve, reject);
       if (reminderMissing && this.table === "contractor_followup_reminder_settings") return Promise.resolve({ data: null, error: { code: "PGRST205", message: "table unavailable" } }).then(resolve, reject);
       if (this.start === failAt) return Promise.resolve({ data: null, error: { message: "Synthetic read failure" } }).then(resolve, reject);
       if (this.inserted) rows.push({ id: 10000, created_at: "2026-10-01",
@@ -147,6 +149,13 @@ test("missing reminder migration is shown as unavailable, not off", async () => 
   const result = await serviceFixture([followup(1)], false, false, true).service.getAllDashboardFollowups();
   assert.equal(result.error, null);
   assert.equal(result.data[0].reminder_status, "Unavailable");
+});
+
+test("dashboard remains available before the description migration", async () => {
+  const result = await serviceFixture([followup(1)], false, false, false, true).service.getAllDashboardFollowups();
+  assert.equal(result.error, null);
+  assert.equal(result.notesAvailable, false);
+  assert.equal(result.data[0].id, 1);
 });
 
 test("COI is available as a follow-up association", () => {
@@ -286,6 +295,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
             "@/lib/communication-compose-client": emailOrigins,
             "@/components/FollowupEmailSent": path.join(root, "src", "components", "FollowupEmailSent.tsx"),
             "@/components/FollowupReminders": path.join(root, "src", "components", "FollowupReminders.tsx"),
+            "@/components/FollowupNotes": path.join(root, "src", "components", "FollowupNotes.tsx"),
             "@/components/style3/style3.module.css": path.join(root, "src", "components", "style3", "style3.module.css"),
             "@/components/style3/operations.module.css": path.join(root, "src", "components", "style3", "operations.module.css"),
             "@/components/ContractorCommunicationDetails": dynamic,
@@ -339,6 +349,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     let projectFailure = false;
     let reminderSettings = null;
     let reminderWrites = 0;
+    const noteRows = [];
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       assert.equal(url.origin, origin, "no external or production requests");
@@ -353,6 +364,14 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
       }
       if (query.table === "contractor_followup_reminder_delivery_control") return route.fulfill({ json: { data: { enabled: false }, error: null } });
       if (query.table === "contractor_followup_reminder_deliveries") return route.fulfill({ json: { data: [], error: null } });
+      if (query.table === "contractor_followup_notes") {
+        if (query.insert) {
+          const note = { id: noteRows.length + 1, body: query.insert.body, created_by: "user-1", created_at: "2026-12-01T12:00:00Z" };
+          noteRows.unshift(note);
+          return route.fulfill({ json: { data: { id: note.id }, error: null } });
+        }
+        return route.fulfill({ json: { data: noteRows, error: null } });
+      }
       if (query.table === "contractor_followup_history") return route.fulfill({ json: { data: [{ id: 1, recorded_at: "2026-12-01T12:00:00Z", actor_id: "user-1", action: "UPDATE", previous_values: { notes: "Old note" }, current_values: { notes: "New note" } }], error: null } });
       if (query.table === "projects") {
         projectReads++;
@@ -474,6 +493,12 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     assert.equal(await reminderDialog.getByLabel("Enable reminders").isDisabled(), true);
     assert.equal(reminderWrites, 0);
     await reminderDialog.getByRole("button", { name: "Close" }).click();
+    await page.getByText("More", { exact: true }).first().click();
+    await page.getByRole("button", { name: "Notes", exact: true }).first().click();
+    const notesDialog = page.getByRole("dialog", { name: "Follow-Up Notes" });
+    await notesDialog.getByText("No notes recorded.").waitFor();
+    assert.equal(await notesDialog.getByLabel("Add note").count(), 0, "view-only users cannot add notes");
+    await notesDialog.getByRole("button", { name: "Close" }).click();
     await page.goto(`${origin}/?page=followups&edit=allowed`);
     await page.getByText("Follow-up 1", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Edit", exact: true }).first().click();
@@ -481,6 +506,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     await editor.getByRole("option", { name: "NJ PWC", exact: true }).waitFor({ state: "attached" });
     assert.equal(await editor.getByLabel("Specific Compliance Record (Optional)").inputValue(), "31");
     await editor.getByLabel("Subject").fill("Updated subject");
+    await editor.getByLabel("Description").fill("Updated description");
     await editor.getByLabel("Notes").fill("Updated notes");
     await editor.getByLabel("Priority").selectOption("High");
     await editor.getByRole("option", { name: "Example User" }).waitFor({ state: "attached" });
@@ -490,6 +516,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     await page.getByText("Updated subject", { exact: true }).waitFor({ state: "hidden" });
     assert.equal(rows[0].subject, "Updated subject");
     assert.equal(rows[0].notes, "Updated notes");
+    assert.equal(rows[0].description, "Updated description");
     assert.equal(rows[0].status, "Closed");
     assert.equal(rows[0].priority, "High");
     assert.equal(rows[0].assigned_to, "user-1");
@@ -513,6 +540,14 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     assert.equal(reminderWrites, 1);
     await reminderDialog.getByRole("button", { name: "Close" }).click();
     await page.getByRole("cell", { name: "Configured", exact: true }).waitFor();
+    await page.getByText("More", { exact: true }).first().click();
+    await page.getByRole("button", { name: "Notes", exact: true }).first().click();
+    await notesDialog.getByText("No notes recorded.").waitFor();
+    await notesDialog.getByLabel("Add note").fill("New synthetic note");
+    await notesDialog.getByRole("button", { name: "Add Note" }).click();
+    await notesDialog.getByText("New synthetic note").waitFor();
+    assert.equal(noteRows.length, 1);
+    await notesDialog.getByRole("button", { name: "Close" }).click();
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     await editor.getByLabel("Status").selectOption("Open");
     await editor.getByRole("button", { name: "Save Changes" }).click();

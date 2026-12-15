@@ -3,6 +3,7 @@
 import Link from "next/link";
 import FollowupEmailSent from "@/components/FollowupEmailSent";
 import FollowupReminders from "@/components/FollowupReminders";
+import FollowupNotes from "@/components/FollowupNotes";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createFollowup, followupMethods, followupStatuses, getFollowupHistory, searchFollowupContractors, updateFollowup, updateFollowupStatus, type DashboardFollowup, type FollowupHistoryEntry } from "@/services/followups";
 import { getComplianceHistoryForContractor, getComplianceTypes } from "@/services/compliance";
@@ -36,7 +37,7 @@ const cards: readonly { key: FollowupQueueFilter; label: string; note: string; i
   { key: "upcoming", label: "Upcoming", note: "After today", icon: "Calendar" },
 ];
 
-export default function Style3FollowupsQueue({ followups, loading, error, reload, canAdd, canEdit, identityAvailable, insurancePolicyAvailable, canViewInsurance }: {
+export default function Style3FollowupsQueue({ followups, loading, error, reload, canAdd, canEdit, identityAvailable, insurancePolicyAvailable, notesAvailable, canViewInsurance }: {
   followups: DashboardFollowup[];
   loading: boolean;
   error: string | null;
@@ -45,6 +46,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   canEdit: boolean;
   identityAvailable: boolean;
   insurancePolicyAvailable: boolean;
+  notesAvailable: boolean;
   canViewInsurance: boolean;
 }) {
   const [filter, setFilter] = useState<FollowupQueueFilter>("open");
@@ -70,6 +72,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   const [usersError, setUsersError] = useState<string | null>(null);
   const [historyId, setHistoryId] = useState<number | null>(null);
   const [reminderId, setReminderId] = useState<number | null>(null);
+  const [notesId, setNotesId] = useState<number | null>(null);
   const [history, setHistory] = useState<FollowupHistoryEntry[] | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [linkedFollowup, setLinkedFollowup] = useState<number | null>(null);
@@ -166,7 +169,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   const items = cards.map(item => ({ ...item, value: followups.filter(row => matchesFollowupFilter(row, item.key, today)).length }));
   const term = search.trim().toLocaleLowerCase();
   const rows = followups.filter(row => (showClosed ? row.status === "Resolved" || row.status === "Closed" : matchesFollowupFilter(row, filter, today))
-    && (!term || [row.contractor.company_name, row.subject, row.notes ?? "", relatedLabel(row), row.status,
+    && (!term || [row.contractor.company_name, row.subject, row.description ?? "", row.notes ?? "", relatedLabel(row), row.status,
       users.find(user => user.id === row.assigned_to)?.name ?? "", users.find(user => user.id === row.created_by)?.name ?? ""]
       .some(value => value.toLocaleLowerCase().includes(term)))).sort((left, right) => {
     if (sort === "company") return left.contractor.company_name.localeCompare(right.contractor.company_name) || left.id - right.id;
@@ -196,6 +199,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
         notes: editing.notes?.trim() || null, status: editing.status,
         ...(identityAvailable ? { priority: editing.priority ?? "Normal" as const, assigned_to: editing.assigned_to ?? null } : {}),
         ...(insurancePolicyAvailable ? { insurance_policy_id: editing.insurance_policy_id ?? null } : {}),
+        ...(notesAvailable ? { description: editing.description?.trim() || null } : {}),
       };
       const { error: updateError } = editing.id === 0
         ? await createFollowup({ contractor_id: editing.contractor_id, ...payload })
@@ -247,6 +251,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
             {row.notes ? row.notes.length > 180 || row.notes.split("\n").length > 3
               ? <details className={styles.details}><summary>View follow-up details</summary><p className={styles.notes}>{row.notes}</p></details>
               : <p className={styles.notes}>{row.notes}</p> : null}
+            {row.description ? <p className={styles.notes}>{row.description}</p> : null}
           </td><td>{relatedLabel(row)}</td><td className={styles.nowrap}>{row.followup_date || "No date"}</td>
             <td><FollowupEmailSent origin={row.email_origin} /></td>
             <td>{row.reminder_status ?? "Unavailable"}</td>
@@ -254,7 +259,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
             <td>{identityAvailable ? row.assigned_to ? users.find(user => user.id === row.assigned_to)?.name ?? "Unavailable user" : "Unassigned" : "Unavailable"}</td>
             <td>{identityAvailable ? users.find(user => user.id === row.created_by)?.name ?? "Unknown" : "Unavailable"}</td>
             <td><span className={`${shared.badge} ${row.status === "Waiting Response" ? shared.yellow : shared.blue}`}>{row.status}</span></td>
-            <td><div className={styles.queueActions}>{canEdit ? <><button type="button" className={styles.compactButton} onClick={() => { setSaveError(null); setEditing(row); }}>Edit</button><button type="button" className={styles.compactButton} disabled={statusSaving !== null} onClick={() => void changeStatus(row)}>{row.status === "Resolved" || row.status === "Closed" ? "Reopen" : "Complete"}</button></> : null}<details className={styles.queueMore}><summary className={styles.compactButton}>More</summary><div className={styles.queueMoreContent}>{identityAvailable ? <><button type="button" className={styles.compactButton} onClick={() => { setHistory(null); setHistoryError(null); setHistoryId(row.id); }}>History</button><button type="button" className={styles.compactButton} onClick={() => setReminderId(row.id)}>Reminders</button></> : null}<Link prefetch={false} href={`/contractors/${row.contractor_id}`} className={styles.compactButton}>Open Company</Link></div></details></div></td>
+            <td><div className={styles.queueActions}>{canEdit ? <><button type="button" className={styles.compactButton} onClick={() => { setSaveError(null); setEditing(row); }}>Edit</button><button type="button" className={styles.compactButton} disabled={statusSaving !== null} onClick={() => void changeStatus(row)}>{row.status === "Resolved" || row.status === "Closed" ? "Reopen" : "Complete"}</button></> : null}<details className={styles.queueMore}><summary className={styles.compactButton}>More</summary><div className={styles.queueMoreContent}>{identityAvailable ? <><button type="button" className={styles.compactButton} onClick={() => { setHistory(null); setHistoryError(null); setHistoryId(row.id); }}>History</button><button type="button" className={styles.compactButton} onClick={() => setReminderId(row.id)}>Reminders</button></> : null}{notesAvailable ? <button type="button" className={styles.compactButton} onClick={() => setNotesId(row.id)}>Notes</button> : null}<Link prefetch={false} href={`/contractors/${row.contractor_id}`} className={styles.compactButton}>Open Company</Link></div></details></div></td>
           </tr>)}</tbody>
         </table></div>}
       {!unavailable && !showClosed ? <footer className={styles.queueFooter}><span>{undated ? `${undated} undated items remain in Open.` : "Dates use your local calendar day."}</span>
@@ -270,6 +275,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
         </> : <p className={shared.description}>{editing.contractor.company_name}</p>}
         {saveError ? <p role="alert" className={shared.error}>{saveError}</p> : null}
         <label className="block text-sm">Subject<input className={`${shared.input} mt-1 w-full`} required maxLength={200} value={editing.subject} onChange={(event) => setEditing({ ...editing, subject: event.target.value })} /></label>
+        {notesAvailable ? <label className="block text-sm">Description<textarea className={`${shared.input} mt-1 w-full`} rows={3} value={editing.description ?? ""} onChange={event => setEditing({ ...editing, description: event.target.value })} /></label> : null}
         <label className="block text-sm">Follow-Up Date<input className={`${shared.input} mt-1 w-full`} required type="date" value={editing.followup_date} onChange={(event) => setEditing({ ...editing, followup_date: event.target.value })} /></label>
         <label className="block text-sm">Method<select className={`${shared.input} mt-1 w-full`} value={editing.followup_method} onChange={(event) => setEditing({ ...editing, followup_method: event.target.value as FollowupMethod })}>{followupMethods.map(method => <option key={method}>{method}</option>)}</select></label>
         <label className="block text-sm">Status<select className={`${shared.input} mt-1 w-full`} value={editing.status} onChange={(event) => setEditing({ ...editing, status: event.target.value as FollowupStatus })}>{followupStatuses.map(status => <option key={status}>{status}</option>)}</select></label>
@@ -318,5 +324,6 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
       </div>
     </dialog> : null}
     {reminderId !== null ? <FollowupReminders followupId={reminderId} canEdit={canEdit} users={users} onClose={() => { setReminderId(null); reload(); }} /> : null}
+    {notesId !== null ? <FollowupNotes followupId={notesId} canEdit={canEdit} users={users} onClose={() => setNotesId(null)} /> : null}
   </>;
 }

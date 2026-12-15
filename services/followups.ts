@@ -4,7 +4,7 @@ import type { FollowupEmailOrigin } from "@/lib/followup-email";
 import type { ContractorFollowup, FollowupMethod, FollowupStatus } from "@/types/database";
 
 export type DashboardFollowup = Pick<ContractorFollowup,
-  "id" | "contractor_id" | "followup_date" | "followup_method" | "compliance_record_id" | "compliance_type_id" | "insurance_item_key" | "insurance_policy_id" | "subject" | "notes" | "status" | "created_at" | "email_origin" | "priority" | "created_by" | "assigned_to"
+  "id" | "contractor_id" | "followup_date" | "followup_method" | "compliance_record_id" | "compliance_type_id" | "insurance_item_key" | "insurance_policy_id" | "subject" | "description" | "notes" | "status" | "created_at" | "email_origin" | "priority" | "created_by" | "assigned_to"
 > & { contractor: { company_name: string }; related_type?: { compliance_name: string } | null;
   related_record?: { compliance_types: { compliance_name: string } | null } | null;
   reminder_status?: "Configured" | "Off" | "Unavailable" };
@@ -48,14 +48,16 @@ async function getDashboardFollowups(includeClosed: boolean): Promise<{
   error: { message: string } | null;
   identityAvailable?: boolean;
   insurancePolicyAvailable?: boolean;
+  notesAvailable?: boolean;
 }> {
   const followups: DashboardFollowup[] = [];
   let identityAvailable = true;
   let insurancePolicyAvailable = true;
+  let notesAvailable = true;
   for (let start = 0; ; start += 500) {
     const { data, error } = await supabase
       .from("contractor_followups")
-      .select(`id,contractor_id,followup_date,followup_method,compliance_record_id,compliance_type_id,insurance_item_key,subject,notes,status,created_at,${identityAvailable ? "priority,created_by,assigned_to," : ""}${insurancePolicyAvailable ? "insurance_policy_id," : ""}related_type:compliance_types(compliance_name),related_record:compliance_records(compliance_types(compliance_name)),contractor:contractors!inner(company_name)`)
+      .select(`id,contractor_id,followup_date,followup_method,compliance_record_id,compliance_type_id,insurance_item_key,subject,${notesAvailable ? "description," : ""}notes,status,created_at,${identityAvailable ? "priority,created_by,assigned_to," : ""}${insurancePolicyAvailable ? "insurance_policy_id," : ""}related_type:compliance_types(compliance_name),related_record:compliance_records(compliance_types(compliance_name)),contractor:contractors!inner(company_name)`)
       .in("status", includeClosed ? ["Open", "Waiting Response", "Resolved", "Closed"] : ["Open", "Waiting Response"])
       .order("followup_date", { ascending: true, nullsFirst: false })
       .order("created_at", { ascending: true })
@@ -74,13 +76,19 @@ async function getDashboardFollowups(includeClosed: boolean): Promise<{
       start -= 500;
       continue;
     }
+    if (error && start === 0 && notesAvailable && ["42703", "PGRST204"].includes(error.code)
+      && /description/i.test(error.message)) {
+      notesAvailable = false;
+      start -= 500;
+      continue;
+    }
     if (error) return { data: null, error: { message: error.message } };
     if (!data) return { data: null, error: { message: "Unable to load open follow-ups." } };
     followups.push(...data);
     if (data.length < 500) {
       const enriched = await withEmailOrigins(followups);
-      if (enriched.error || !enriched.data || !includeClosed) return { ...enriched, identityAvailable, insurancePolicyAvailable };
-      return { ...await withReminderStatus(enriched.data), identityAvailable, insurancePolicyAvailable };
+      if (enriched.error || !enriched.data || !includeClosed) return { ...enriched, identityAvailable, insurancePolicyAvailable, notesAvailable };
+      return { ...await withReminderStatus(enriched.data), identityAvailable, insurancePolicyAvailable, notesAvailable };
     }
   }
 }
@@ -95,6 +103,25 @@ export interface FollowupHistoryEntry {
   action: "INSERT" | "UPDATE";
   previous_values: Record<string, unknown> | null;
   current_values: Record<string, unknown>;
+}
+
+export interface FollowupNote {
+  id: number;
+  body: string;
+  created_by: string | null;
+  created_at: string;
+}
+
+export async function getFollowupNotes(id: number) {
+  const { data, error } = await supabase.from("contractor_followup_notes")
+    .select("id,body,created_by,created_at").eq("followup_id", id).order("id", { ascending: false }).limit(100);
+  return { data: data as FollowupNote[] | null, error: error ? { message: error.message } : null };
+}
+
+export async function addFollowupNote(id: number, body: string) {
+  const { data, error } = await supabase.from("contractor_followup_notes")
+    .insert({ followup_id: id, body }).select("id").single();
+  return { error: error ? { message: error.message } : data ? null : { message: "Follow-Up note was not saved." } };
 }
 
 export interface FollowupReminderSettings {
@@ -209,7 +236,7 @@ export async function createFollowup(
 
 export async function updateFollowup(
   id: number,
-  updates: Pick<ContractorFollowup, "followup_date" | "followup_method" | "compliance_record_id" | "compliance_type_id" | "insurance_item_key" | "insurance_policy_id" | "subject" | "notes" | "status" | "priority" | "assigned_to">
+  updates: Pick<ContractorFollowup, "followup_date" | "followup_method" | "compliance_record_id" | "compliance_type_id" | "insurance_item_key" | "insurance_policy_id" | "subject" | "description" | "notes" | "status" | "priority" | "assigned_to">
 ): Promise<{
   data: ContractorFollowup[] | null;
   error: { message: string } | null;

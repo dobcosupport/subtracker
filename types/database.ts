@@ -278,6 +278,7 @@ export interface ContractorFollowup {
   followup_date: string;
   followup_method: FollowupMethod;
   subject: string;
+  description?: string | null;
   notes: string | null;
   status: FollowupStatus;
   priority?: FollowupPriority;
