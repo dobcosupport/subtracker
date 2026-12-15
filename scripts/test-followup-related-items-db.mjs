@@ -122,7 +122,8 @@ const functionSql = (source, name) => {
     const identity = (await db.query("SELECT created_by,assigned_to,priority FROM contractor_followups WHERE id=11")).rows[0];
     assert.deepEqual(identity, { created_by: "00000000-0000-0000-0000-000000000001", assigned_to: "00000000-0000-0000-0000-000000000004", priority: "High" });
     await db.exec("INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject) VALUES(14,8,'2026-12-30','Email','Self-assigned');");
-    assert.equal((await db.query("SELECT assigned_to FROM contractor_followups WHERE id=14")).rows[0].assigned_to, "00000000-0000-0000-0000-000000000001");
+    const selfAssigned = (await db.query("SELECT created_by,assigned_to FROM contractor_followups WHERE id=14")).rows[0];
+    assert.deepEqual(selfAssigned, { created_by: "00000000-0000-0000-0000-000000000001", assigned_to: "00000000-0000-0000-0000-000000000001" });
     const history = (await db.query("SELECT action,actor_id FROM contractor_followup_history WHERE followup_id=11 ORDER BY id")).rows;
     assert.deepEqual(history.map(row => row.action), ["INSERT", "UPDATE", "UPDATE"]);
     assert.ok(history.every(row => row.actor_id === identity.created_by));

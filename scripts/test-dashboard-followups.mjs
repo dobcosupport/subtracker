@@ -616,6 +616,8 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     await creator.getByRole("button", { name: "Create Follow-Up" }).click();
     await page.getByText("Synthetic new follow-up", { exact: true }).waitFor();
     assert.equal(rows.at(-1).contractor_id, 17);
+    assert.equal(rows.at(-1).created_by, "user-1");
+    assert.equal(rows.at(-1).assigned_to, "user-1");
     assert.equal(rows.at(-1).compliance_record_id, null);
     assert.equal(rows.at(-1).insurance_item_key, "general_liability");
     assert.equal(rows.at(-1).insurance_policy_id, 51);

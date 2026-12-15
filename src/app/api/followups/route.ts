@@ -25,7 +25,9 @@ export async function POST(request: Request) {
     if (typeof body.followup_method !== "string" || !methods.has(body.followup_method)) throw new AdminApiError("Invalid Follow-Up method.", 400);
     if (typeof body.status !== "string" || !statuses.has(body.status)) throw new AdminApiError("Invalid Follow-Up status.", 400);
 
-    const assignedTo = typeof body.assigned_to === "string" && body.assigned_to ? body.assigned_to : profile.auth_user_id;
+    const assignedTo = typeof body.assigned_to === "string" && body.assigned_to
+      ? body.assigned_to
+      : actor.id;
     const { data: assignee, error: assigneeError } = await admin
       .from("user_profiles")
       .select("auth_user_id,status")

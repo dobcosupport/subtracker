@@ -198,7 +198,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
         compliance_record_id: editing.compliance_record_id, compliance_type_id: editing.compliance_type_id,
         insurance_item_key: editing.insurance_item_key, subject: editing.subject.trim(),
         notes: editing.notes?.trim() || null, status: editing.status,
-        ...(identityAvailable ? { priority: editing.priority ?? "Normal" as const, assigned_to: editing.assigned_to ?? null } : {}),
+        ...(identityAvailable ? { priority: editing.priority ?? "Normal" as const, assigned_to: editing.assigned_to ?? (currentUserId && users.some(user => user.id === currentUserId && user.eligible) ? currentUserId : null) } : {}),
         ...(insurancePolicyAvailable ? { insurance_policy_id: editing.insurance_policy_id ?? null } : {}),
         ...(notesAvailable ? { description: editing.description?.trim() || null } : {}),
       };
