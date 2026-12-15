@@ -124,13 +124,18 @@ const functionSql = (source, name) => {
     await db.exec("INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject) VALUES(14,8,'2026-12-30','Email','Self-assigned');");
     const selfAssigned = (await db.query("SELECT created_by,assigned_to FROM contractor_followups WHERE id=14")).rows[0];
     assert.deepEqual(selfAssigned, { created_by: "00000000-0000-0000-0000-000000000001", assigned_to: "00000000-0000-0000-0000-000000000001" });
+    await db.exec("SELECT set_config('request.jwt.claim.sub','',true)");
+    await db.exec("INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject,created_by,assigned_to) VALUES(15,8,'2026-12-30','Email','Service-role creator','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001');");
+    const serviceCreator = (await db.query("SELECT created_by,assigned_to FROM contractor_followups WHERE id=15")).rows[0];
+    assert.deepEqual(serviceCreator, { created_by: "00000000-0000-0000-0000-000000000001", assigned_to: "00000000-0000-0000-0000-000000000001" });
+    await db.exec("SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true)");
     const history = (await db.query("SELECT action,actor_id FROM contractor_followup_history WHERE followup_id=11 ORDER BY id")).rows;
     assert.deepEqual(history.map(row => row.action), ["INSERT", "UPDATE", "UPDATE"]);
     assert.ok(history.every(row => row.actor_id === identity.created_by));
     await db.exec("SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000003',true)");
     assert.equal((await db.query("SELECT count(*)::integer AS count FROM contractor_followup_history")).rows[0].count, 0, "inactive users cannot read history");
     await db.exec("SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true)");
-    assert.equal((await db.query("SELECT count(*)::integer AS count FROM contractor_followup_history")).rows[0].count, 4, "viewers can read authorized history");
+    assert.equal((await db.query("SELECT count(*)::integer AS count FROM contractor_followup_history")).rows[0].count, 5, "viewers can read authorized history");
     await assert.rejects(db.exec("INSERT INTO contractor_followup_history(followup_id,action,current_values) VALUES(11,'UPDATE','{}')"), /permission denied/);
     await db.exec("ROLLBACK");
     await db.exec(`

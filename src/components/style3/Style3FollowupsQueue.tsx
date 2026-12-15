@@ -2,10 +2,8 @@
 
 import Link from "next/link";
 import FollowupEmailSent from "@/components/FollowupEmailSent";
-import FollowupReminders from "@/components/FollowupReminders";
-import FollowupNotes from "@/components/FollowupNotes";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createFollowup, followupMethods, followupStatuses, getFollowupHistory, searchFollowupContractors, updateFollowup, updateFollowupStatus, type DashboardFollowup, type FollowupHistoryEntry } from "@/services/followups";
+import { createFollowup, followupMethods, followupStatuses, searchFollowupContractors, updateFollowup, updateFollowupStatus, type DashboardFollowup } from "@/services/followups";
 import { getComplianceHistoryForContractor, getComplianceTypes } from "@/services/compliance";
 import { getMycoiPolicies, type MycoiCoveragePolicy } from "@/services/insurance";
 import { followupRecordLabel, insuranceRelatedItems } from "@/lib/followup-related-item";
@@ -71,16 +69,10 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   const [users, setUsers] = useState<{ id: string; name: string; eligible: boolean }[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [usersError, setUsersError] = useState<string | null>(null);
-  const [historyId, setHistoryId] = useState<number | null>(null);
-  const [reminderId, setReminderId] = useState<number | null>(null);
-  const [notesId, setNotesId] = useState<number | null>(null);
-  const [history, setHistory] = useState<FollowupHistoryEntry[] | null>(null);
-  const [historyError, setHistoryError] = useState<string | null>(null);
   const [linkedFollowup, setLinkedFollowup] = useState<number | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
   const linkHandled = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
-  const historyDialog = useRef<HTMLDialogElement>(null);
   const editingId = editing?.id;
   const contractorId = editing?.contractor_id;
   useEffect(() => {
@@ -122,16 +114,6 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
     element?.showModal();
     return () => { element?.close(); };
   }, [editingId]);
-  useEffect(() => {
-    if (historyId === null) return;
-    let active = true;
-    const element = historyDialog.current;
-    element?.showModal();
-    void getFollowupHistory(historyId).then(result => {
-      if (active) { setHistory(result.data); setHistoryError(result.error?.message ?? null); }
-    }).catch(() => { if (active) setHistoryError("Unable to load Follow-Up history."); });
-    return () => { active = false; element?.close(); };
-  }, [historyId]);
   useEffect(() => {
     if (editingId !== 0) return;
     let active = true;
@@ -260,7 +242,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
             <td>{identityAvailable ? row.assigned_to ? users.find(user => user.id === row.assigned_to)?.name ?? "—" : "—" : "—"}</td>
             <td>{identityAvailable ? users.find(user => user.id === row.created_by)?.name ?? "—" : "—"}</td>
             <td><span className={`${shared.badge} ${row.status === "Waiting Response" ? shared.yellow : shared.blue}`}>{row.status}</span></td>
-            <td><div className={styles.queueActions}>{canEdit ? <><button type="button" className={styles.compactButton} onClick={() => { setSaveError(null); setEditing(row); }}>Edit</button><button type="button" className={styles.compactButton} disabled={statusSaving !== null} onClick={() => void changeStatus(row)}>{row.status === "Resolved" || row.status === "Closed" || row.status === "Cancelled" ? "Reopen" : "Complete"}</button></> : null}{identityAvailable ? <><button type="button" className={styles.compactButton} onClick={() => { setHistory(null); setHistoryError(null); setHistoryId(row.id); }}>History</button><button type="button" className={styles.compactButton} onClick={() => setReminderId(row.id)}>Reminders</button></> : null}{notesAvailable ? <button type="button" className={styles.compactButton} onClick={() => setNotesId(row.id)}>Notes</button> : null}</div></td>
+            <td><div className={styles.queueActions}>{canEdit ? <><button type="button" className={styles.compactButton} onClick={() => { setSaveError(null); setEditing(row); }}>Edit</button><button type="button" className={styles.compactButton} disabled={statusSaving !== null} onClick={() => void changeStatus(row)}>{row.status === "Resolved" || row.status === "Closed" || row.status === "Cancelled" ? "Reopen" : "Complete"}</button></> : null}</div></td>
           </tr>)}</tbody>
         </table></div>}
       {!unavailable && !showClosed ? <footer className={styles.queueFooter}><span>{undated ? `${undated} undated items remain in Open.` : "Dates use your local calendar day."}</span>
@@ -315,16 +297,5 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
         <div className="sticky bottom-0 flex justify-end gap-2 border-t border-slate-200 bg-white py-3"><button className={styles.compactButton} type="button" disabled={saving} onClick={() => setEditing(null)}>Cancel</button><button className={styles.compactButton} type="submit" disabled={saving}>{saving ? "Saving..." : editing.id === 0 ? "Create Follow-Up" : "Save Changes"}</button></div>
       </form>
     </dialog> : null}
-    {historyId !== null ? <dialog ref={historyDialog} aria-labelledby="followup-history-title" onCancel={() => setHistoryId(null)} className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-lg border border-slate-200 p-0 shadow-xl backdrop:bg-slate-900/40">
-      <div className="space-y-4 p-5"><h2 id="followup-history-title" className={shared.heading}>Follow-Up History</h2><p className={shared.description}>Most recent 100 changes.</p>
-        {historyError ? <p role="alert" className={shared.error}>{historyError}</p> : history === null ? <p role="status">Loading history...</p> : history.length === 0 ? <p>No recorded changes.</p> : <ol className="max-h-96 space-y-3 overflow-auto">{history.map(entry => {
-          const fields = Object.keys(entry.current_values).filter(key => key !== "updated_at" && (entry.action === "INSERT" || JSON.stringify(entry.current_values[key]) !== JSON.stringify(entry.previous_values?.[key])));
-          return <li key={entry.id} className="border-b border-slate-200 pb-2 text-sm"><p>{new Date(entry.recorded_at).toLocaleString()} - {users.find(user => user.id === entry.actor_id)?.name ?? "System or unavailable user"}</p><p>{entry.action === "INSERT" ? "Created" : `Changed: ${fields.join(", ") || "No fields"}`}</p><details><summary>View values</summary><dl>{fields.map(field => <div key={field} className="break-words"><dt className="font-semibold">{field}</dt><dd>{entry.action === "UPDATE" ? `${JSON.stringify(entry.previous_values?.[field] ?? null)} -> ` : ""}{JSON.stringify(entry.current_values[field] ?? null)}</dd></div>)}</dl></details></li>;
-        })}</ol>}
-        <div className="flex justify-end"><button className={styles.compactButton} type="button" onClick={() => setHistoryId(null)}>Close</button></div>
-      </div>
-    </dialog> : null}
-    {reminderId !== null ? <FollowupReminders followupId={reminderId} canEdit={canEdit} users={users} onClose={() => { setReminderId(null); reload(); }} /> : null}
-    {notesId !== null ? <FollowupNotes followupId={notesId} canEdit={canEdit} users={users} onClose={() => setNotesId(null)} /> : null}
   </>;
 }

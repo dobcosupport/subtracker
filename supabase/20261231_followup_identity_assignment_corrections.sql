@@ -4,8 +4,9 @@ CREATE OR REPLACE FUNCTION public.validate_followup_identity()
 RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        NEW.created_by := auth.uid();
-        IF NEW.created_by IS NULL AND NEW.origin_communication_id IS NOT NULL THEN
+        IF auth.uid() IS NOT NULL THEN
+            NEW.created_by := auth.uid();
+        ELSIF NEW.created_by IS NULL AND NEW.origin_communication_id IS NOT NULL THEN
             SELECT created_by INTO NEW.created_by
             FROM public.communication_messages
             WHERE id = NEW.origin_communication_id;
