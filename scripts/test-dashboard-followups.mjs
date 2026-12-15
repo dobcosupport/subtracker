@@ -67,9 +67,21 @@ function serviceFixture(initial, metadataMissing = false, policyMissing = false,
   }).outputText, {
     module: loaded, exports: loaded.exports, URLSearchParams,
     require(name) {
-      if (name === "@/lib/communication-compose-client") return { readJson: async url => ({
-        origins: Object.fromEntries(new URL(url, "http://localhost").searchParams.get("ids").split(",").map(id => [id, null])),
-      }) };
+      if (name === "@/lib/communication-compose-client") return { readJson: async (url, init) => {
+        if (url === "/api/followups" && init?.method === "POST") {
+          const payload = JSON.parse(init.body);
+          const created = { id: 10000, created_at: "2026-10-01", contractor: { company_name: "Synthetic" }, ...payload };
+          rows.push(created);
+          return { followup: created };
+        }
+        if (String(url).startsWith("/api/followups?id=") && init?.method === "PATCH") {
+          const id = Number(new URL(url, "http://localhost").searchParams.get("id"));
+          const row = rows.find(item => item.id === id);
+          if (row) Object.assign(row, JSON.parse(init.body));
+          return { followup: row ?? null };
+        }
+        return { origins: Object.fromEntries(new URL(url, "http://localhost").searchParams.get("ids").split(",").map(idValue => [idValue, null])) };
+      } };
       assert.equal(name, "@/lib/supabase");
       return { supabase: { from: (table) => new Query(table) } };
     },
@@ -285,9 +297,20 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
   }],error:null});`);
   const link = file("link.js", `const React=require(${JSON.stringify(require.resolve("react"))});module.exports=({href,children,...props})=>React.createElement("a",{href,...props},children);`);
   const dynamic = file("dynamic.js", "module.exports=()=>()=>null;");
-  const emailOrigins = file("email-origins.js", `export const readJson = async url => url === "/api/followups/users"
-    ? {users:[{id:"user-1",name:"Example User",eligible:true}]}
-    : {origins:Object.fromEntries(new URL(url,location.origin).searchParams.get("ids").split(",").map(id=>[id,null]))};`);
+  const emailOrigins = file("email-origins.js", `export const readJson = async (url, init) => {
+    if (url === "/api/followups/users") return {users:[{id:"user-1",name:"Example User",eligible:true}],current_user_id:"user-1"};
+    if (url === "/api/followups" && init?.method === "POST") {
+      const response = await fetch(url, init);
+      if (!response.ok) throw new Error("Unable to create Follow-Up.");
+      return response.json();
+    }
+    if (String(url).startsWith("/api/followups?id=") && init?.method === "PATCH") {
+      const response = await fetch(url, init);
+      if (!response.ok) throw new Error("Unable to update Follow-Up.");
+      return response.json();
+    }
+    return {origins:Object.fromEntries(new URL(url,location.origin).searchParams.get("ids").split(",").map(id=>[id,null]))};
+  };`);
   const compliance = file("compliance.js", `
     export const getComplianceTypes = async () => ({data:[{id:4,compliance_name:"NJ PWC",active:true}],error:null});
     export const getComplianceHistoryForContractor = async id => ({data:[{id:31,contractor_id:id,compliance_type_id:4,compliance_name:"NJ PWC",registration_number:"123",active:true,is_current:true,expiration_date:null}],error:null});
@@ -367,6 +390,19 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       assert.equal(url.origin, origin, "no external or production requests");
+      if (url.pathname === "/api/followups") {
+        if (route.request().method() === "POST") {
+          const payload = route.request().postDataJSON();
+          rows.push({ ...followup(10), ...payload, created_by: "user-1", assigned_to: payload.assigned_to ?? "user-1", contractor: { company_name: "Company 17" } });
+          return route.fulfill({ json: { followup: rows.at(-1) } });
+        }
+        if (route.request().method() === "PATCH") {
+          const id = Number(url.searchParams.get("id"));
+          const row = rows.find(item => item.id === id);
+          if (row) Object.assign(row, route.request().postDataJSON());
+          return route.fulfill({ json: { followup: row } });
+        }
+      }
       if (url.pathname !== "/followups") return route.continue();
       assert.equal(route.request().method(), "GET", "the dashboard queue is read-only");
       const query = JSON.parse(url.searchParams.get("query"));

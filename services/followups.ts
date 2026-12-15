@@ -237,15 +237,15 @@ export async function createFollowup(
   data: ContractorFollowup[] | null;
   error: { message: string } | null;
 }> {
-  const { data, error } = await supabase
-    .from("contractor_followups")
-    .insert(followup)
-    .select();
-
-  return {
-    data: (data as ContractorFollowup[] | null) ?? null,
-    error: error ? { message: error.message } : null,
-  };
+  try {
+    const result = await readJson<{ followup: ContractorFollowup }>("/api/followups", {
+      method: "POST",
+      body: JSON.stringify(followup),
+    });
+    return { data: [result.followup], error: null };
+  } catch (error) {
+    return { data: null, error: { message: error instanceof Error ? error.message : "Unable to create Follow-Up." } };
+  }
 }
 
 export async function updateFollowup(
