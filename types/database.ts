@@ -263,7 +263,7 @@ export interface ActivityLog {
 }
 
 export type FollowupMethod = "Email" | "Phone" | "Meeting" | "Text" | "Other";
-export type FollowupStatus = "Open" | "Waiting Response" | "Resolved" | "Closed";
+export type FollowupStatus = "Open" | "Waiting Response" | "Resolved" | "Closed" | "Cancelled";
 export type FollowupPriority = "Low" | "Normal" | "High" | "Urgent";
 
 export interface ContractorFollowup {

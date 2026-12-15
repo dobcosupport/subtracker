@@ -33,7 +33,7 @@ const reports = [
   { id: "follow-up", label: "Follow-Up" },
 ] as const;
 
-const followupStatuses = ["Open", "Waiting Response", "Resolved", "Closed"] as const;
+const followupStatuses = ["Open", "Waiting Response", "Resolved", "Closed", "Cancelled"] as const;
 type ReportType = (typeof reports)[number]["id"];
 type ReportColumnKey =
   | "companyName" | "item" | "status" | "expirationDate" | "daysRemaining"

@@ -499,7 +499,7 @@ export default function ContractorDetailPage() {
 
   const activeRecords = useMemo(() => records.filter((record) => record.active), [records]);
   const followupSummary = useMemo(() => {
-    const counts: Record<FollowupStatus, number> = { Open: 0, "Waiting Response": 0, Resolved: 0, Closed: 0 };
+    const counts: Record<FollowupStatus, number> = { Open: 0, "Waiting Response": 0, Resolved: 0, Closed: 0, Cancelled: 0 };
     followups.forEach((followup) => { counts[followup.status] += 1; });
     return counts;
   }, [followups]);
@@ -881,7 +881,7 @@ export default function ContractorDetailPage() {
       <div><label htmlFor="followup_date" className="mb-1 block text-sm font-medium text-slate-700">Follow-Up Date</label><input id="followup_date" type="date" value={followupForm.followup_date} onChange={(event) => setFollowupForm((current) => ({ ...current, followup_date: event.target.value }))} required className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" /></div>
       <div className="grid gap-4 sm:grid-cols-2">
         <div><label htmlFor="followup_method" className="mb-1 block text-sm font-medium text-slate-700">Method</label><select id="followup_method" value={followupForm.followup_method} onChange={(event) => setFollowupForm((current) => ({ ...current, followup_method: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm">{followupMethods.map((method) => <option key={method} value={method}>{method}</option>)}</select></div>
-        <div><label htmlFor="followup_status" className="mb-1 block text-sm font-medium text-slate-700">Status</label><select id="followup_status" value={followupForm.status} onChange={(event) => setFollowupForm((current) => ({ ...current, status: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm">{followupStatuses.map((status) => <option key={status} value={status}>{status}</option>)}</select></div>
+        <div><label htmlFor="followup_status" className="mb-1 block text-sm font-medium text-slate-700">Status</label><select id="followup_status" value={followupForm.status} onChange={(event) => setFollowupForm((current) => ({ ...current, status: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm">{followupStatuses.filter(status => status !== "Cancelled" || (editingFollowup ? "description" in editingFollowup : followupCapabilities?.description)).map((status) => <option key={status} value={status}>{status}</option>)}</select></div>
       </div>
       {followupRelatedFields}
       <div><label htmlFor="followup_subject" className="mb-1 block text-sm font-medium text-slate-700">Subject</label><input id="followup_subject" value={followupForm.subject} onChange={(event) => setFollowupForm((current) => ({ ...current, subject: event.target.value }))} required className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" /></div>

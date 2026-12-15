@@ -1,6 +1,9 @@
 BEGIN;
 
 ALTER TABLE public.contractor_followups ADD COLUMN description TEXT;
+ALTER TABLE public.contractor_followups DROP CONSTRAINT contractor_followups_status_check;
+ALTER TABLE public.contractor_followups ADD CONSTRAINT contractor_followups_status_check
+    CHECK (status IN ('Open', 'Waiting Response', 'Resolved', 'Closed', 'Cancelled'));
 
 CREATE TABLE public.contractor_followup_notes (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

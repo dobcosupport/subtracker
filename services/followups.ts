@@ -58,7 +58,7 @@ async function getDashboardFollowups(includeClosed: boolean): Promise<{
     const { data, error } = await supabase
       .from("contractor_followups")
       .select(`id,contractor_id,followup_date,followup_method,compliance_record_id,compliance_type_id,insurance_item_key,subject,${notesAvailable ? "description," : ""}notes,status,created_at,${identityAvailable ? "priority,created_by,assigned_to," : ""}${insurancePolicyAvailable ? "insurance_policy_id," : ""}related_type:compliance_types(compliance_name),related_record:compliance_records(compliance_types(compliance_name)),contractor:contractors!inner(company_name)`)
-      .in("status", includeClosed ? ["Open", "Waiting Response", "Resolved", "Closed"] : ["Open", "Waiting Response"])
+      .in("status", includeClosed ? ["Open", "Waiting Response", "Resolved", "Closed", "Cancelled"] : ["Open", "Waiting Response"])
       .order("followup_date", { ascending: true, nullsFirst: false })
       .order("created_at", { ascending: true })
       .order("id", { ascending: true })
@@ -279,4 +279,4 @@ export async function updateFollowupStatus(id: number, status: FollowupStatus): 
 }
 
 export const followupMethods: FollowupMethod[] = ["Email", "Phone", "Meeting", "Text", "Other"];
-export const followupStatuses: FollowupStatus[] = ["Open", "Waiting Response", "Resolved", "Closed"];
+export const followupStatuses: FollowupStatus[] = ["Open", "Waiting Response", "Resolved", "Closed", "Cancelled"];

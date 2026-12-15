@@ -93,7 +93,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
       if (!row) { setLinkError("The requested Follow-Up is unavailable."); return; }
       setFilter("open");
       setSearch("");
-      setShowClosed(row.status === "Resolved" || row.status === "Closed");
+      setShowClosed(row.status === "Resolved" || row.status === "Closed" || row.status === "Cancelled");
       setLinkedFollowup(row.id);
     }, 0);
     return () => { window.clearTimeout(timer); };
@@ -168,7 +168,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   const unavailable = loading || error !== null || !today;
   const items = cards.map(item => ({ ...item, value: followups.filter(row => matchesFollowupFilter(row, item.key, today)).length }));
   const term = search.trim().toLocaleLowerCase();
-  const rows = followups.filter(row => (showClosed ? row.status === "Resolved" || row.status === "Closed" : matchesFollowupFilter(row, filter, today))
+  const rows = followups.filter(row => (showClosed ? row.status === "Resolved" || row.status === "Closed" || row.status === "Cancelled" : matchesFollowupFilter(row, filter, today))
     && (!term || [row.contractor.company_name, row.subject, row.description ?? "", row.notes ?? "", relatedLabel(row), row.status,
       users.find(user => user.id === row.assigned_to)?.name ?? "", users.find(user => user.id === row.created_by)?.name ?? ""]
       .some(value => value.toLocaleLowerCase().includes(term)))).sort((left, right) => {
@@ -214,7 +214,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
     if (!canEdit || statusSaving !== null) return;
     setStatusSaving(row.id); setStatusError(null);
     try {
-      const result = await updateFollowupStatus(row.id, row.status === "Resolved" || row.status === "Closed" ? "Open" : "Resolved");
+      const result = await updateFollowupStatus(row.id, row.status === "Resolved" || row.status === "Closed" || row.status === "Cancelled" ? "Open" : "Resolved");
       if (result.error) throw new Error(result.error.message);
       reload();
     } catch (reason) { setStatusError(reason instanceof Error ? reason.message : "Unable to update Follow-Up status."); }
@@ -225,7 +225,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
     <section className={shared.surface} aria-labelledby="followups-queue-heading">
       <div className={styles.directoryHeader}><div>
         <h2 id="followups-queue-heading" className={shared.heading}>{showClosed ? "Completed Follow-Ups" : "Open Follow-Ups"}</h2>
-        <p className={shared.description}>{showClosed ? "Resolved and closed items." : "Open and Waiting Response items, oldest follow-up date first."}</p>
+        <p className={shared.description}>{showClosed ? "Resolved, closed and cancelled items." : "Open and Waiting Response items, oldest follow-up date first."}</p>
       </div><div className="flex flex-wrap gap-2">{canAdd ? <button type="button" className={styles.compactButton} onClick={() => {
         setSaveError(null); setSearchError(null); setContractorSearch(""); setContractors([]);
         setEditing({ id: 0, contractor_id: 0, contractor: { company_name: "" }, followup_date: localCalendarDate(), followup_method: "Email", compliance_record_id: null, compliance_type_id: null, insurance_item_key: null, subject: "", notes: null, status: "Open", created_at: "", ...(identityAvailable ? { priority: "Normal", assigned_to: null } : {}) });
@@ -259,7 +259,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
             <td>{identityAvailable ? row.assigned_to ? users.find(user => user.id === row.assigned_to)?.name ?? "Unavailable user" : "Unassigned" : "Unavailable"}</td>
             <td>{identityAvailable ? users.find(user => user.id === row.created_by)?.name ?? "Unknown" : "Unavailable"}</td>
             <td><span className={`${shared.badge} ${row.status === "Waiting Response" ? shared.yellow : shared.blue}`}>{row.status}</span></td>
-            <td><div className={styles.queueActions}>{canEdit ? <><button type="button" className={styles.compactButton} onClick={() => { setSaveError(null); setEditing(row); }}>Edit</button><button type="button" className={styles.compactButton} disabled={statusSaving !== null} onClick={() => void changeStatus(row)}>{row.status === "Resolved" || row.status === "Closed" ? "Reopen" : "Complete"}</button></> : null}<details className={styles.queueMore}><summary className={styles.compactButton}>More</summary><div className={styles.queueMoreContent}>{identityAvailable ? <><button type="button" className={styles.compactButton} onClick={() => { setHistory(null); setHistoryError(null); setHistoryId(row.id); }}>History</button><button type="button" className={styles.compactButton} onClick={() => setReminderId(row.id)}>Reminders</button></> : null}{notesAvailable ? <button type="button" className={styles.compactButton} onClick={() => setNotesId(row.id)}>Notes</button> : null}<Link prefetch={false} href={`/contractors/${row.contractor_id}`} className={styles.compactButton}>Open Company</Link></div></details></div></td>
+            <td><div className={styles.queueActions}>{canEdit ? <><button type="button" className={styles.compactButton} onClick={() => { setSaveError(null); setEditing(row); }}>Edit</button><button type="button" className={styles.compactButton} disabled={statusSaving !== null} onClick={() => void changeStatus(row)}>{row.status === "Resolved" || row.status === "Closed" || row.status === "Cancelled" ? "Reopen" : "Complete"}</button></> : null}<details className={styles.queueMore}><summary className={styles.compactButton}>More</summary><div className={styles.queueMoreContent}>{identityAvailable ? <><button type="button" className={styles.compactButton} onClick={() => { setHistory(null); setHistoryError(null); setHistoryId(row.id); }}>History</button><button type="button" className={styles.compactButton} onClick={() => setReminderId(row.id)}>Reminders</button></> : null}{notesAvailable ? <button type="button" className={styles.compactButton} onClick={() => setNotesId(row.id)}>Notes</button> : null}<Link prefetch={false} href={`/contractors/${row.contractor_id}`} className={styles.compactButton}>Open Company</Link></div></details></div></td>
           </tr>)}</tbody>
         </table></div>}
       {!unavailable && !showClosed ? <footer className={styles.queueFooter}><span>{undated ? `${undated} undated items remain in Open.` : "Dates use your local calendar day."}</span>
@@ -278,7 +278,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
         {notesAvailable ? <label className="block text-sm">Description<textarea className={`${shared.input} mt-1 w-full`} rows={3} value={editing.description ?? ""} onChange={event => setEditing({ ...editing, description: event.target.value })} /></label> : null}
         <label className="block text-sm">Follow-Up Date<input className={`${shared.input} mt-1 w-full`} required type="date" value={editing.followup_date} onChange={(event) => setEditing({ ...editing, followup_date: event.target.value })} /></label>
         <label className="block text-sm">Method<select className={`${shared.input} mt-1 w-full`} value={editing.followup_method} onChange={(event) => setEditing({ ...editing, followup_method: event.target.value as FollowupMethod })}>{followupMethods.map(method => <option key={method}>{method}</option>)}</select></label>
-        <label className="block text-sm">Status<select className={`${shared.input} mt-1 w-full`} value={editing.status} onChange={(event) => setEditing({ ...editing, status: event.target.value as FollowupStatus })}>{followupStatuses.map(status => <option key={status}>{status}</option>)}</select></label>
+        <label className="block text-sm">Status<select className={`${shared.input} mt-1 w-full`} value={editing.status} onChange={(event) => setEditing({ ...editing, status: event.target.value as FollowupStatus })}>{followupStatuses.filter(status => status !== "Cancelled" || notesAvailable).map(status => <option key={status}>{status}</option>)}</select></label>
         {identityAvailable ? <>
           <label className="block text-sm">Priority<select className={`${shared.input} mt-1 w-full`} value={editing.priority ?? "Normal"} onChange={(event) => setEditing({ ...editing, priority: event.target.value as FollowupPriority })}>{["Low", "Normal", "High", "Urgent"].map(priority => <option key={priority}>{priority}</option>)}</select></label>
           <label className="block text-sm">Assigned To<select aria-label="Assigned To" className={`${shared.input} mt-1 w-full`} disabled={Boolean(usersError)} value={editing.assigned_to ?? ""} onChange={(event) => setEditing({ ...editing, assigned_to: event.target.value || null })}><option value="">Unassigned</option>

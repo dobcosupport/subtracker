@@ -593,6 +593,14 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     await page.getByText("No completed follow-ups.").waitFor();
     assert.equal(rows.at(-1).status, "Open");
     assert.equal(rows.at(-1).insurance_policy_id, 51, "status-only updates preserve the policy link");
+    await page.getByRole("button", { name: "Show open" }).click();
+    await newRow.getByRole("button", { name: "Edit", exact: true }).click();
+    await editor.getByLabel("Status").selectOption("Cancelled");
+    await editor.getByRole("button", { name: "Save Changes" }).click();
+    await page.getByRole("button", { name: "Show completed" }).click();
+    await newRow.getByRole("button", { name: "Reopen", exact: true }).click();
+    await page.getByText("No completed follow-ups.").waitFor();
+    assert.equal(rows.at(-1).status, "Open", "cancelled follow-ups can be reopened");
     await page.goto(`${origin}/?page=followups&followup=1`);
     await page.locator("#followup-1").waitFor();
     await page.waitForFunction(() => document.activeElement?.id === "followup-1");

@@ -327,6 +327,19 @@ const functionSql = (source, name) => {
     `);
     await assert.rejects(db.exec("INSERT INTO contractor_followup_notes(followup_id,body) VALUES(5,'Viewer note')"), /row-level security/);
     await db.exec("ROLLBACK");
+    await db.exec(`
+      BEGIN; SET LOCAL ROLE authenticated;
+      SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
+      INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject)
+      VALUES(90001,8,CURRENT_DATE+7,'Email','Cancelled reminder test');
+      INSERT INTO contractor_followup_reminder_settings(followup_id,enabled,recipients,before_7_days)
+      VALUES(90001,true,'creator',true);
+      UPDATE contractor_followups SET status='Cancelled' WHERE id=90001;
+    `);
+    assert.equal((await db.query("SELECT * FROM preview_followup_internal_reminders(90001)")).rows.length, 0, "cancelled follow-ups have no reminders");
+    await db.exec("UPDATE contractor_followups SET status='Open' WHERE id=90001");
+    assert.equal((await db.query("SELECT * FROM preview_followup_internal_reminders(90001)")).rows.length, 1, "reopening restores configured reminder dates");
+    await db.exec("ROLLBACK");
     console.log("PASS: descriptions preserve legacy data and notes are authored, append-only and permission-checked");
   } finally { await db.close(); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });
