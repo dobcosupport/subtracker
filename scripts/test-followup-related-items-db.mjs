@@ -100,6 +100,7 @@ const functionSql = (source, name) => {
       ALTER TABLE contractor_followups ADD COLUMN origin_communication_id uuid REFERENCES communication_messages(id);
     `);
     await db.exec(read("supabase\\20261226_followup_identity_history.sql"));
+    await db.exec(read("supabase\\20261231_followup_identity_assignment_corrections.sql"));
     const legacy = (await db.query("SELECT priority,created_by,assigned_to FROM contractor_followups WHERE id=5")).rows[0];
     assert.deepEqual(legacy, { priority: "Normal", created_by: null, assigned_to: null });
     assert.equal((await db.query("SELECT count(*)::integer AS count FROM contractor_followup_history")).rows[0].count, 0);
@@ -115,19 +116,20 @@ const functionSql = (source, name) => {
           RAISE EXCEPTION 'Creator was changed'; EXCEPTION WHEN check_violation THEN NULL; END;
         BEGIN UPDATE contractor_followups SET assigned_to='00000000-0000-0000-0000-000000000003' WHERE id=11;
           RAISE EXCEPTION 'Inactive user was assigned'; EXCEPTION WHEN check_violation THEN NULL; END;
-        BEGIN UPDATE contractor_followups SET assigned_to='00000000-0000-0000-0000-000000000004' WHERE id=11;
-          RAISE EXCEPTION 'User without contractor access was assigned'; EXCEPTION WHEN check_violation THEN NULL; END;
+        UPDATE contractor_followups SET assigned_to='00000000-0000-0000-0000-000000000004' WHERE id=11;
       END $$;
     `);
     const identity = (await db.query("SELECT created_by,assigned_to,priority FROM contractor_followups WHERE id=11")).rows[0];
-    assert.deepEqual(identity, { created_by: "00000000-0000-0000-0000-000000000001", assigned_to: "00000000-0000-0000-0000-000000000002", priority: "High" });
+    assert.deepEqual(identity, { created_by: "00000000-0000-0000-0000-000000000001", assigned_to: "00000000-0000-0000-0000-000000000004", priority: "High" });
+    await db.exec("INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject) VALUES(14,8,'2026-12-30','Email','Self-assigned');");
+    assert.equal((await db.query("SELECT assigned_to FROM contractor_followups WHERE id=14")).rows[0].assigned_to, "00000000-0000-0000-0000-000000000001");
     const history = (await db.query("SELECT action,actor_id FROM contractor_followup_history WHERE followup_id=11 ORDER BY id")).rows;
-    assert.deepEqual(history.map(row => row.action), ["INSERT", "UPDATE"]);
+    assert.deepEqual(history.map(row => row.action), ["INSERT", "UPDATE", "UPDATE"]);
     assert.ok(history.every(row => row.actor_id === identity.created_by));
     await db.exec("SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000003',true)");
     assert.equal((await db.query("SELECT count(*)::integer AS count FROM contractor_followup_history")).rows[0].count, 0, "inactive users cannot read history");
     await db.exec("SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true)");
-    assert.equal((await db.query("SELECT count(*)::integer AS count FROM contractor_followup_history")).rows[0].count, 2, "viewers can read authorized history");
+    assert.equal((await db.query("SELECT count(*)::integer AS count FROM contractor_followup_history")).rows[0].count, 4, "viewers can read authorized history");
     await assert.rejects(db.exec("INSERT INTO contractor_followup_history(followup_id,action,current_values) VALUES(11,'UPDATE','{}')"), /permission denied/);
     await db.exec("ROLLBACK");
     await db.exec(`

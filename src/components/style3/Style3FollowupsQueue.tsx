@@ -69,6 +69,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   const [policyLoadedFor, setPolicyLoadedFor] = useState<number | null>(null);
   const [policyError, setPolicyError] = useState<string | null>(null);
   const [users, setUsers] = useState<{ id: string; name: string; eligible: boolean }[]>([]);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [usersError, setUsersError] = useState<string | null>(null);
   const [historyId, setHistoryId] = useState<number | null>(null);
   const [reminderId, setReminderId] = useState<number | null>(null);
@@ -107,10 +108,10 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
   useEffect(() => {
     if (!identityAvailable) return;
     let active = true;
-    void readJson<{ users: { id: string; name: string; eligible: boolean }[] }>("/api/followups/users")
+    void readJson<{ users: { id: string; name: string; eligible: boolean }[]; current_user_id: string }>("/api/followups/users")
       .then(result => {
         if (!Array.isArray(result.users)) throw new Error("Invalid Follow-Up user directory.");
-        if (active) { setUsers(result.users); setUsersError(null); }
+        if (active) { setUsers(result.users); setCurrentUserId(result.current_user_id); setUsersError(null); }
       })
       .catch(() => { if (active) setUsersError("Unable to load Follow-Up users."); });
     return () => { active = false; };
@@ -228,7 +229,7 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
         <p className={shared.description}>{showClosed ? "Resolved, closed and cancelled items." : "Open and Waiting Response items, oldest follow-up date first."}</p>
       </div><div className="flex flex-wrap gap-2">{canAdd ? <button type="button" className={styles.compactButton} onClick={() => {
         setSaveError(null); setSearchError(null); setContractorSearch(""); setContractors([]);
-        setEditing({ id: 0, contractor_id: 0, contractor: { company_name: "" }, followup_date: localCalendarDate(), followup_method: "Email", compliance_record_id: null, compliance_type_id: null, insurance_item_key: null, subject: "", notes: null, status: "Open", created_at: "", ...(identityAvailable ? { priority: "Normal", assigned_to: null } : {}) });
+        setEditing({ id: 0, contractor_id: 0, contractor: { company_name: "" }, followup_date: localCalendarDate(), followup_method: "Email", compliance_record_id: null, compliance_type_id: null, insurance_item_key: null, subject: "", notes: null, status: "Open", created_at: "", ...(identityAvailable ? { priority: "Normal", assigned_to: users.find(user => user.id === currentUserId && user.eligible)?.id ?? null } : {}) });
       }}>Add Follow-Up</button> : null}<button type="button" className={styles.compactButton} disabled={loading} onClick={reload}>Refresh Follow-Ups</button></div></div>
       <div className={styles.filterBar}><span aria-live="polite">{showClosed ? "Completed follow-ups" : filterLabels[filter]}{!unavailable ? ` \u00b7 ${rows.length.toLocaleString()} items` : ""}</span>
         <input type="search" aria-label="Search Follow-Ups" className={styles.search} style={{ maxWidth: 240 }} value={search} onChange={event => setSearch(event.target.value)} placeholder="Search Follow-Ups" />
@@ -254,10 +255,10 @@ export default function Style3FollowupsQueue({ followups, loading, error, reload
             {row.description ? <p className={styles.notes}>{row.description}</p> : null}
           </td><td>{relatedLabel(row)}</td><td className={styles.nowrap}>{row.followup_date || "No date"}</td>
             <td><FollowupEmailSent origin={row.email_origin} /></td>
-            <td>{row.reminder_status ?? "Unavailable"}</td>
-            <td>{identityAvailable ? row.priority ?? "Unknown" : "Unavailable"}</td>
-            <td>{identityAvailable ? row.assigned_to ? users.find(user => user.id === row.assigned_to)?.name ?? "Unavailable user" : "Unassigned" : "Unavailable"}</td>
-            <td>{identityAvailable ? users.find(user => user.id === row.created_by)?.name ?? "Unknown" : "Unavailable"}</td>
+            <td>{row.reminder_status === "Unavailable" || row.reminder_status == null ? "—" : row.reminder_status}</td>
+            <td>{identityAvailable ? row.priority ?? "—" : "—"}</td>
+            <td>{identityAvailable ? row.assigned_to ? users.find(user => user.id === row.assigned_to)?.name ?? "—" : "—" : "—"}</td>
+            <td>{identityAvailable ? users.find(user => user.id === row.created_by)?.name ?? "—" : "—"}</td>
             <td><span className={`${shared.badge} ${row.status === "Waiting Response" ? shared.yellow : shared.blue}`}>{row.status}</span></td>
             <td><div className={styles.queueActions}>{canEdit ? <><button type="button" className={styles.compactButton} onClick={() => { setSaveError(null); setEditing(row); }}>Edit</button><button type="button" className={styles.compactButton} disabled={statusSaving !== null} onClick={() => void changeStatus(row)}>{row.status === "Resolved" || row.status === "Closed" || row.status === "Cancelled" ? "Reopen" : "Complete"}</button></> : null}<details className={styles.queueMore}><summary className={styles.compactButton}>More</summary><div className={styles.queueMoreContent}>{identityAvailable ? <><button type="button" className={styles.compactButton} onClick={() => { setHistory(null); setHistoryError(null); setHistoryId(row.id); }}>History</button><button type="button" className={styles.compactButton} onClick={() => setReminderId(row.id)}>Reminders</button></> : null}{notesAvailable ? <button type="button" className={styles.compactButton} onClick={() => setNotesId(row.id)}>Notes</button> : null}</div></details></div></td>
           </tr>)}</tbody>

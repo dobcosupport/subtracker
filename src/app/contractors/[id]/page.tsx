@@ -296,6 +296,7 @@ export default function ContractorDetailPage() {
   const [insuranceHistory, setInsuranceHistory] = useState<InsuranceVerificationHistory[]>([]);
   const [followups, setFollowups] = useState<ContractorFollowup[]>([]);
   const [followupUsers, setFollowupUsers] = useState<{ id: string; name: string; eligible: boolean }[]>([]);
+  const [followupCurrentUserId, setFollowupCurrentUserId] = useState<string | null>(null);
   const [followupUsersReady, setFollowupUsersReady] = useState(false);
   const canViewFollowupUsers = profile.system_administrator || Boolean(profile.permissions.find(permission => permission.module === "followups")?.can_view);
   useEffect(() => {
@@ -303,9 +304,9 @@ export default function ContractorDetailPage() {
     let active = true;
     void adminFetch("/api/followups/users").then(async response => {
       if (!response.ok) throw new Error("Unable to load Follow-Up users.");
-      const result = await response.json() as { users?: { id: string; name: string; eligible: boolean }[] };
+      const result = await response.json() as { users?: { id: string; name: string; eligible: boolean }[]; current_user_id?: string };
       if (!Array.isArray(result.users)) throw new Error("Invalid Follow-Up user directory.");
-      if (active) { setFollowupUsers(result.users); setFollowupUsersReady(true); }
+      if (active) { setFollowupUsers(result.users); setFollowupCurrentUserId(result.current_user_id ?? null); setFollowupUsersReady(true); }
     }).catch(() => { if (active) { setFollowupUsers([]); setFollowupUsersReady(false); } });
     return () => { active = false; };
   }, [canViewFollowupUsers]);
@@ -807,7 +808,7 @@ export default function ContractorDetailPage() {
       setFollowups((current) => [savedFollowup, ...current.filter((followup) => followup.id !== savedFollowup.id)]
         .sort((left, right) => right.followup_date.localeCompare(left.followup_date) || right.created_at.localeCompare(left.created_at)));
     }
-    setFollowupForm({ followup_date: new Date().toISOString().slice(0, 10), followup_method: "Email", related_item: "", compliance_record_id: "", insurance_policy_id: "", subject: "", description: "", notes: "", status: "Open", priority: "Normal", assigned_to: "" });
+    setFollowupForm({ followup_date: new Date().toISOString().slice(0, 10), followup_method: "Email", related_item: "", compliance_record_id: "", insurance_policy_id: "", subject: "", description: "", notes: "", status: "Open", priority: "Normal", assigned_to: followupUsers.find(user => user.id === followupCurrentUserId && user.eligible)?.id ?? "" });
     setEditingFollowup(null);
     setFollowupModalOpen(false);
     setSuccess(editingFollowup ? "Follow-up updated successfully." : "Follow-up added successfully.");
@@ -908,7 +909,7 @@ export default function ContractorDetailPage() {
     }).catch(() => { if (request === followupCapabilityRequest.current) setFollowupError("Unable to verify Follow-Up fields."); });
     setFollowupError(null);
     setEditingFollowup(null);
-    setFollowupForm({ followup_date: new Date().toISOString().slice(0, 10), followup_method: "Email", related_item: "", compliance_record_id: "", insurance_policy_id: "", subject: "", description: "", notes: "", status: "Open", priority: "Normal", assigned_to: "" });
+    setFollowupForm({ followup_date: new Date().toISOString().slice(0, 10), followup_method: "Email", related_item: "", compliance_record_id: "", insurance_policy_id: "", subject: "", description: "", notes: "", status: "Open", priority: "Normal", assigned_to: followupUsers.find(user => user.id === followupCurrentUserId && user.eligible)?.id ?? "" });
     setFollowupModalOpen(true);
   };
   return <main className={styles.page}><div className={styles.content}>
@@ -1014,7 +1015,7 @@ export default function ContractorDetailPage() {
             <div className={styles.panelHeading}><div><h2 id="followups-heading">Contractor Follow-Ups</h2><p className={styles.muted}>Follow-up records for this contractor.</p></div>{canAddFollowup ? <button type="button" onClick={followupAction} className={styles.primaryButton}>+ Add Follow-Up</button> : null}</div>
             <div className="my-3 flex flex-wrap gap-2"><button type="button" aria-pressed={!followupStatusFilter} className={styles.outlineButton} onClick={() => setFollowupStatusFilter(null)}>All ({followups.length})</button>{followupStatuses.map((status) => <button key={status} type="button" aria-pressed={followupStatusFilter === status} className={styles.outlineButton} onClick={() => setFollowupStatusFilter(status)}>{status} ({followupSummary[status]})</button>)}</div>
             <div className="overflow-x-auto"><table className={styles.historyTable}><thead><tr>{["Follow-Up Date", "Email Sent", "Method", "Subject", "Related Item", "Priority", "Assigned To", "Created By", "Status", "Notes", "Actions"].map((heading) => <th key={heading}>{heading}</th>)}</tr></thead><tbody>{filteredFollowups.map((followup) => <tr key={followup.id}>
-              <td className="whitespace-nowrap">{followup.followup_date}</td><td><FollowupEmailSent origin={followup.email_origin} /></td><td>{followup.followup_method}</td><td className="font-semibold">{followup.subject}{followup.description ? <p className="font-normal">{followup.description}</p> : null}</td><td>{getFollowupRelatedLabel(followup, records, complianceTypes)}</td><td>{followup.priority ?? "Unavailable"}</td><td>{followup.priority === undefined ? "Unavailable" : followup.assigned_to ? followupUsers.find(user => user.id === followup.assigned_to)?.name ?? "Unavailable user" : "Unassigned"}</td><td>{followup.priority === undefined ? "Unavailable" : followupUsers.find(user => user.id === followup.created_by)?.name ?? "Unknown"}</td><td>{followup.status}</td><td>{followup.notes || "—"}</td><td><button type="button" onClick={() => openFollowupEdit(followup)} className="text-xs font-semibold text-blue-700">View/Edit</button>{"description" in followup ? <button type="button" onClick={() => setFollowupNotesId(followup.id)} className="ml-2 text-xs font-semibold text-blue-700">Notes</button> : null}</td>
+              <td className="whitespace-nowrap">{followup.followup_date}</td><td><FollowupEmailSent origin={followup.email_origin} /></td><td>{followup.followup_method}</td><td className="font-semibold">{followup.subject}{followup.description ? <p className="font-normal">{followup.description}</p> : null}</td><td>{getFollowupRelatedLabel(followup, records, complianceTypes)}</td><td>{followup.priority ?? "—"}</td><td>{followup.assigned_to ? followupUsers.find(user => user.id === followup.assigned_to)?.name ?? "—" : "—"}</td><td>{followupUsers.find(user => user.id === followup.created_by)?.name ?? "—"}</td><td>{followup.status}</td><td>{followup.notes || "—"}</td><td><button type="button" onClick={() => openFollowupEdit(followup)} className="text-xs font-semibold text-blue-700">View/Edit</button>{"description" in followup ? <button type="button" onClick={() => setFollowupNotesId(followup.id)} className="ml-2 text-xs font-semibold text-blue-700">Notes</button> : null}</td>
             </tr>)}</tbody></table>{filteredFollowups.length === 0 ? <p className="py-5 text-center text-xs text-slate-500">No follow-ups found.</p> : null}</div>
           </section>
         </div>
