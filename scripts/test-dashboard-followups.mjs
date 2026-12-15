@@ -190,7 +190,7 @@ test("follow-up user directory requires view permission and exposes names withou
     reads++;
     let selectedModule;
     const query = {
-      select() { return query; }, eq(field, value) { if (field === "module") selectedModule = value; return query; }, order() { return query; }, range() { return query; },
+      select() { return query; }, eq(field, value) { if (field === "module") selectedModule = value; return query; }, not() { return query; }, order() { return query; }, range() { return query; },
       then(resolve) { return resolve({ data: table === "role_permissions" ? [{ role: "Editor" }, ...(selectedModule === "followups" ? [{ role: "NoContractors" }] : [])] : [
         { auth_user_id: "user-1", name: "Active User", role: "Editor", status: "Active", system_administrator: false },
         { auth_user_id: "user-2", name: "Inactive User", role: "Editor", status: "Inactive", system_administrator: false },
@@ -205,7 +205,7 @@ test("follow-up user directory requires view permission and exposes names withou
       return { requireModulePermission: async (_request, module, action) => {
         assert.equal(module, "followups"); assert.equal(action, "view");
         if (!allowed) throw new Error("denied");
-        return { admin };
+        return { admin, actor: { id: "user-1" } };
       }, jsonError: () => new Response(null, { status: 403 }) };
     } });
   assert.equal((await loadedModule.exports.GET(new Request("http://localhost"))).status, 403);
@@ -213,7 +213,8 @@ test("follow-up user directory requires view permission and exposes names withou
   allowed = true;
   const response = await loadedModule.exports.GET(new Request("http://localhost"));
   const result = await response.json();
-  assert.deepEqual(result.users, [{ id: "user-1", name: "Active User", eligible: true }, { id: "user-2", name: "Inactive User", eligible: false }, { id: "user-3", name: "Restricted User", eligible: false }]);
+  assert.deepEqual(result.users, [{ id: "user-1", name: "Active User", eligible: true }, { id: "user-2", name: "Inactive User", eligible: false }, { id: "user-3", name: "Restricted User", eligible: true }]);
+  assert.equal(result.current_user_id, "user-1");
   assert.equal(response.headers.get("Cache-Control"), "no-store");
 });
 
