@@ -385,7 +385,6 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
     let projectReads = 0;
     let projectFailure = false;
     let reminderSettings = null;
-    let reminderWrites = 0;
     const noteRows = [];
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
@@ -409,7 +408,7 @@ test("mounted Dashboard queue, count, navigation, permissions, refresh and uncha
       if (query.table === "contractor_contacts") return route.fulfill({ json: { data: [], error: null } });
       if (query.table === "contractors") return route.fulfill({ json: { data: [{ id: 17, company_name: "Company 17" }], error: null } });
       if (query.table === "contractor_followup_reminder_settings") {
-        if (query.upsert) { reminderSettings = query.upsert; reminderWrites++; }
+        if (query.upsert) reminderSettings = query.upsert;
         return route.fulfill({ json: { data: query.single ? reminderSettings : reminderSettings ? [reminderSettings] : [], error: null } });
       }
       if (query.table === "contractor_followup_reminder_delivery_control") return route.fulfill({ json: { data: { enabled: false }, error: null } });
