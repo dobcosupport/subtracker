@@ -27,7 +27,8 @@ const functionSql = (source, name) => {
         ('00000000-0000-0000-0000-000000000001','Editor','Active','Editor','editor@example.invalid'),
         ('00000000-0000-0000-0000-000000000002','Viewer','Active','Viewer','viewer@example.invalid'),
         ('00000000-0000-0000-0000-000000000003','Editor','Inactive','Inactive','inactive@example.invalid'),
-        ('00000000-0000-0000-0000-000000000004','NoContractors','Active','Restricted','restricted@example.invalid');
+        ('00000000-0000-0000-0000-000000000004','NoContractors','Active','Restricted','restricted@example.invalid'),
+        ('00000000-0000-0000-0000-000000000005','SystemAdmin','Active','System Admin','admin@example.invalid');
       INSERT INTO role_permissions VALUES
         ('Editor','followups',true,true,true,true,false),
         ('Viewer','followups',true,true,true,false,false),
@@ -94,6 +95,7 @@ const functionSql = (source, name) => {
     assert.equal(auditCount, 0, "SQL acceptance transaction rolls back all writes and audit rows");
     await db.exec(`
       ALTER TABLE user_profiles ADD COLUMN system_administrator boolean NOT NULL DEFAULT false;
+      UPDATE user_profiles SET system_administrator=true WHERE auth_user_id='00000000-0000-0000-0000-000000000005';
       CREATE TABLE communication_messages(id uuid PRIMARY KEY, created_by uuid REFERENCES user_profiles(auth_user_id));
       ALTER TABLE contractor_followups ADD COLUMN origin_communication_id uuid REFERENCES communication_messages(id);
     `);
@@ -242,6 +244,17 @@ const functionSql = (source, name) => {
     await db.exec("UPDATE contractor_followups SET status='Closed' WHERE id=16");
     assert.equal((await db.query("SELECT confirm_followup_internal_reminder($1,$2,1) AS allowed", [reservations[0].token, reservations[0].recipient])).rows[0].allowed, false);
     assert.equal((await db.query("SELECT state FROM contractor_followup_reminder_deliveries WHERE followup_id=16")).rows[0].state, "cancelled");
+    await db.exec(`
+      SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000005',true);
+      INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject)
+      VALUES(18,8,(now() AT TIME ZONE 'America/New_York')::date+7,'Email','Administrator reminder');
+      INSERT INTO contractor_followup_reminder_settings(followup_id,enabled,recipients,before_7_days)
+      VALUES(18,true,'creator',true);
+      SELECT set_config('request.jwt.claim.sub','',true);
+    `);
+    reservations = await claim();
+    assert.equal(reservations[0].recipient, "admin@example.invalid", "system administrators need no role-permission row");
+    assert.equal((await db.query("SELECT confirm_followup_internal_reminder($1,$2,1) AS allowed", [reservations[0].token, reservations[0].recipient])).rows[0].allowed, true);
     await db.exec("SET LOCAL ROLE authenticated");
     await assert.rejects(db.query("SELECT claim_followup_internal_reminders(1,1)"), /permission denied/);
     await db.exec("ROLLBACK");
