@@ -25,6 +25,7 @@ export async function GET(request: Request) {
     const settingsById = new Map((settings.data ?? []).map(row => [row.followup_id, row]));
     const due: { id: number; contractor: string; subject: string; due_date: string; scheduled_date: string }[] = [];
     for (const row of followups.data ?? []) {
+      if (!["Open", "Waiting Response"].includes(row.status)) continue;
       const config = settingsById.get(row.id);
       if (!config?.enabled) continue;
       const recipient = config.recipients;

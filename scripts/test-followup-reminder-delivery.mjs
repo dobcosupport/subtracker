@@ -111,6 +111,33 @@ test("expiration trigger is separately authenticated and disabled before any dat
   assert.equal(clients, 1);
 });
 
+test("in-app due reminders are independent of email delivery", async () => {
+  const easternParts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const easternValues = Object.fromEntries(easternParts.filter(part => part.type !== "literal").map(part => [part.type, part.value]));
+  const easternToday = `${easternValues.year}-${easternValues.month}-${easternValues.day}`;
+  const followupDate = (() => {
+    const date = new Date(`${easternToday}T12:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + 7);
+    return date.toISOString().slice(0, 10);
+  })();
+  const admin = { from(table) {
+    const query = { select() { return query; }, in() { return query; }, then(resolve) { return resolve({ data: table === "contractor_followups"
+      ? [{ id: 7, contractor_id: 14, followup_date: followupDate, subject: "Synthetic popup", status: "Open", created_by: token, assigned_to: token, contractor: { company_name: "ABCO Electric LLC" } },
+         { id: 8, contractor_id: 14, followup_date: followupDate, subject: "Completed popup", status: "Resolved", created_by: token, assigned_to: token, contractor: { company_name: "ABCO Electric LLC" } }]
+      : [{ followup_id: 7, enabled: true, recipients: "both", before_7_days: true, before_3_days: false, before_1_day: false, on_due_date: false, custom_date: null },
+         { followup_id: 8, enabled: true, recipients: "both", before_7_days: true, before_3_days: false, before_1_day: false, on_due_date: false, custom_date: null }], error: null }); } };
+    return query;
+  } };
+  const route = load("src/app/api/followups/reminders/due/route.ts", {
+    "@/lib/server-admin": { AdminApiError: ApiError, requireModulePermission: async () => ({ admin, actor: { id: token } }), jsonError: error => Response.json({ error: error.message }, { status: error.status ?? 500 }) },
+  }, {});
+  const response = await route.GET(new Request("http://localhost", { headers: { authorization: "Bearer synthetic" } }));
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(result.due.map(item => item.id), [7]);
+  assert.equal(result.due[0].contractor, "ABCO Electric LLC");
+});
+
 test("cancelled eligibility never calls the email provider", async () => {
   const instance = fixture({ FOLLOWUP_REMINDER_ENABLED: "true", FOLLOWUP_REMINDER_APP_ORIGIN: "https://example.invalid" });
   instance.pending.push(item);

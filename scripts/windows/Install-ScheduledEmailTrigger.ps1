@@ -4,6 +4,8 @@ param(
     [Uri]$Endpoint,
     [Parameter(Mandatory = $true)]
     [Security.SecureString]$Secret,
+    [Uri]$FollowupEndpoint,
+    [Security.SecureString]$FollowupSecret,
     [string]$InstallDirectory = (Join-Path $env:ProgramData 'SubTracker\ScheduledEmailTrigger'),
     [string]$TaskName = 'SubTracker Scheduled Email Wakeup'
 )
@@ -18,6 +20,13 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 if ($Endpoint.Scheme -ne 'https' -or $Endpoint.UserInfo -or $Endpoint.Query -or $Endpoint.Fragment) {
     throw 'Use an HTTPS worker endpoint without credentials, query parameters or a fragment.'
 }
+if ($FollowupEndpoint -and ($FollowupEndpoint.Scheme -ne 'https' -or $FollowupEndpoint.UserInfo -or $FollowupEndpoint.Query -or $FollowupEndpoint.Fragment)) {
+    throw 'Use an HTTPS Follow-Up endpoint without credentials, query parameters or a fragment.'
+}
+if (($FollowupEndpoint -and -not $FollowupSecret) -or ($FollowupSecret -and -not $FollowupEndpoint)) {
+    throw 'Follow-Up endpoint and secret must be configured together.'
+}
+if ($FollowupSecret -and $FollowupSecret.Length -lt 32) { throw 'Use a Follow-Up trigger secret of at least 32 characters.' }
 if ($Secret.Length -lt 32) { throw 'Use a trigger secret of at least 32 characters.' }
 if (Test-Path -LiteralPath $InstallDirectory) {
     throw 'Trigger installation directory already exists. Review the existing installation before replacing it.'
@@ -47,8 +56,24 @@ try {
     $protected = [Security.Cryptography.ProtectedData]::Protect(
         $bytes, $null, [Security.Cryptography.DataProtectionScope]::LocalMachine)
     $configurationPath = Join-Path $directory.FullName 'trigger.xml'
-    [pscustomobject]@{ Endpoint = $Endpoint.AbsoluteUri; ProtectedSecret = [Convert]::ToBase64String($protected) } |
-        Export-Clixml -LiteralPath $configurationPath
+    $configuration = [ordered]@{ Endpoint = $Endpoint.AbsoluteUri; ProtectedSecret = [Convert]::ToBase64String($protected) }
+    if ($FollowupEndpoint -and $FollowupSecret) {
+        $followupPointer = [IntPtr]::Zero
+        $followupBytes = $null
+        try {
+            $followupPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($FollowupSecret)
+            $followupBytes = [Text.Encoding]::UTF8.GetBytes([Runtime.InteropServices.Marshal]::PtrToStringBSTR($followupPointer))
+            $protectedFollowup = [Security.Cryptography.ProtectedData]::Protect(
+                $followupBytes, $null, [Security.Cryptography.DataProtectionScope]::LocalMachine)
+            $configuration['FollowupEndpoint'] = $FollowupEndpoint.AbsoluteUri
+            $configuration['ProtectedFollowupSecret'] = [Convert]::ToBase64String($protectedFollowup)
+        }
+        finally {
+            if ($followupBytes) { [Array]::Clear($followupBytes, 0, $followupBytes.Length) }
+            if ($followupPointer -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($followupPointer) }
+        }
+    }
+    [pscustomobject]$configuration | Export-Clixml -LiteralPath $configurationPath
 }
 finally {
     if ($bytes) { [Array]::Clear($bytes, 0, $bytes.Length) }

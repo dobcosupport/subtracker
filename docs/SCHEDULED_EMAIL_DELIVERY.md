@@ -46,7 +46,11 @@ It contains no Graph or eligibility logic. Windows Task Scheduler wakes this
 route once per minute using the protected launcher described below. There is
 no Vercel Cron configuration, plan upgrade or Vercel-specific scheduling logic.
 There is no Supabase cron, SQL HTTP call, browser poller or always-running
-process. An idle trigger makes one claim RPC and one current-status RPC, not a
+process. The existing Windows task can optionally carry a second protected
+Follow-Up secret and endpoint. When configured, the launcher wakes the independent
+Follow-Up route after the Scheduled Email route; one endpoint's result is isolated
+from the other. The Follow-Up route is not called unless both Follow-Up fields are
+present and `FOLLOWUP_REMINDER_ENABLED` remains enabled in the server environment. An idle trigger makes one claim RPC and one current-status RPC, not a
 series of heartbeat and empty-queue requests. Due work uses the existing partial
 `communication_messages_schedule(scheduled_at,id) WHERE status='Scheduled'`
 index and bounded batches.

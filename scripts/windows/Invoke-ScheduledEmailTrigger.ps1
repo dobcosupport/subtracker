@@ -48,6 +48,35 @@ function Invoke-SubTrackerWakeup {
             $result.scheduling.execution_enabled -isnot [bool]) {
             throw 'Scheduled Email endpoint did not report current processing availability.'
         }
+        $followup = $null
+        if ($configuration.PSObject.Properties.Name -contains 'FollowupEndpoint' -and
+            $configuration.FollowupEndpoint -and
+            $configuration.PSObject.Properties.Name -contains 'ProtectedFollowupSecret') {
+            $followupEndpoint = [Uri]$configuration.FollowupEndpoint
+            if ($followupEndpoint.Scheme -ne 'https' -or $followupEndpoint.UserInfo -or $followupEndpoint.Query -or $followupEndpoint.Fragment) {
+                throw 'Follow-Up trigger endpoint must be HTTPS without credentials, query parameters or a fragment.'
+            }
+            $followupBytes = [System.Security.Cryptography.ProtectedData]::Unprotect(
+                [Convert]::FromBase64String($configuration.ProtectedFollowupSecret),
+                $null,
+                [System.Security.Cryptography.DataProtectionScope]::LocalMachine)
+            try {
+                $followupRequest = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, $followupEndpoint)
+                $followupRequest.Headers.Authorization = New-Object System.Net.Http.Headers.AuthenticationHeaderValue(
+                    'Bearer', [Text.Encoding]::UTF8.GetString($followupBytes))
+                $followupResponse = $client.SendAsync($followupRequest).GetAwaiter().GetResult()
+                if (-not $followupResponse.IsSuccessStatusCode) {
+                    $followup = [ordered]@{ ok = $false; error = ('Follow-Up reminder wake-up failed with HTTP {0}.' -f [int]$followupResponse.StatusCode) }
+                } else {
+                    $followup = $followupResponse.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
+                }
+            }
+            finally {
+                if ($followupBytes) { [Array]::Clear($followupBytes, 0, $followupBytes.Length) }
+                if ($followupRequest) { $followupRequest.Dispose() }
+                if ($followupResponse) { $followupResponse.Dispose() }
+            }
+        }
         return [ordered]@{
             checked_at = [DateTime]::UtcNow.ToString('o')
             ok = $true
@@ -58,6 +87,7 @@ function Invoke-SubTrackerWakeup {
             failed = $result.failed
             superseded = $result.superseded
             scheduling = $result.scheduling
+            followup = $followup
         }
     }
     finally {
