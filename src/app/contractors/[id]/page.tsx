@@ -281,6 +281,9 @@ export default function ContractorDetailPage() {
   const { id } = useParams<{ id: string }>();
   const profile = useSessionProfile();
   const projectPermission = profile.permissions.find((permission) => permission.module === "projects");
+  const followupPermission = profile.permissions.find((permission) => permission.module === "followups");
+  const canAddFollowup = profile.system_administrator || Boolean(followupPermission?.can_view && followupPermission.can_add);
+  const canEditFollowup = profile.system_administrator || Boolean(followupPermission?.can_view && followupPermission.can_edit);
   const contractorId = Number(id);
   const [contractor, setContractor] = useState<Contractor | null>(null);
   const [legacyEmailReviewStatus, setLegacyEmailReviewStatus] = useState<"not-needed" | "checking" | "review-required" | "represented" | "check-failed">("not-needed");
@@ -772,6 +775,7 @@ export default function ContractorDetailPage() {
   const archiveCompliance = async (recordId: number) => { setSaving(true); const { error: archiveError } = await archiveComplianceRecord(recordId); if (archiveError) { setError(archiveError.message); setSaving(false); return; } await loadDetails(); setSaving(false); setSuccess("Compliance record archived successfully."); };
   const saveFollowup = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (editingFollowup ? !canEditFollowup : !canAddFollowup) { setFollowupError("You do not have permission to save this Follow-Up."); return; }
     if (!followupForm.subject.trim()) {
       setFollowupError("Subject is required.");
       return;
@@ -873,6 +877,7 @@ export default function ContractorDetailPage() {
     <h2 className="text-xl font-semibold">{editingFollowup ? "Edit Follow-Up" : "Add Follow-Up"}</h2>
     <form onSubmit={saveFollowup} className="mt-5 space-y-4">
       {editingFollowup ? <FollowupEmailSent origin={editingFollowup.email_origin} label /> : null}
+      <fieldset disabled={editingFollowup ? !canEditFollowup : !canAddFollowup} className="space-y-4">
       <div><label htmlFor="followup_date" className="mb-1 block text-sm font-medium text-slate-700">Follow-Up Date</label><input id="followup_date" type="date" value={followupForm.followup_date} onChange={(event) => setFollowupForm((current) => ({ ...current, followup_date: event.target.value }))} required className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" /></div>
       <div className="grid gap-4 sm:grid-cols-2">
         <div><label htmlFor="followup_method" className="mb-1 block text-sm font-medium text-slate-700">Method</label><select id="followup_method" value={followupForm.followup_method} onChange={(event) => setFollowupForm((current) => ({ ...current, followup_method: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm">{followupMethods.map((method) => <option key={method} value={method}>{method}</option>)}</select></div>
@@ -883,8 +888,9 @@ export default function ContractorDetailPage() {
       {(editingFollowup ? "description" in editingFollowup : followupCapabilities?.description) ? <div><label htmlFor="followup_description" className="mb-1 block text-sm font-medium text-slate-700">Description</label><textarea id="followup_description" rows={3} value={followupForm.description} onChange={(event) => setFollowupForm((current) => ({ ...current, description: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" /></div> : null}
       {(editingFollowup ? "priority" in editingFollowup : followupCapabilities?.identity) ? <div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Priority<select aria-label="Priority" value={followupForm.priority} onChange={event => setFollowupForm(current => ({ ...current, priority: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm">{["Low", "Normal", "High", "Urgent"].map(priority => <option key={priority}>{priority}</option>)}</select></label><label className="block text-sm">Assigned To<select aria-label="Assigned To" disabled={!followupUsersReady} value={followupForm.assigned_to} onChange={event => setFollowupForm(current => ({ ...current, assigned_to: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm"><option value="">Unassigned</option>{followupForm.assigned_to && !followupUsers.some(user => user.id === followupForm.assigned_to && user.eligible) ? <option value={followupForm.assigned_to}>Previously assigned user (unavailable)</option> : null}{followupUsers.filter(user => user.eligible).map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label></div> : null}
       <div><label htmlFor="followup_notes" className="mb-1 block text-sm font-medium text-slate-700">Notes</label><textarea id="followup_notes" rows={4} value={followupForm.notes} onChange={(event) => setFollowupForm((current) => ({ ...current, notes: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" /></div>
+      </fieldset>
       {followupError ? <p role="alert" className="text-sm text-red-600">{followupError}</p> : null}
-      <div className="flex justify-end gap-3"><button type="button" onClick={() => { followupCapabilityRequest.current++; setFollowupModalOpen(false); setEditingFollowup(null); }} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm">Cancel</button><button type="submit" disabled={saving || complianceTypesLoading || (!editingFollowup && !followupCapabilities)} className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm text-white">{saving ? "Saving..." : editingFollowup ? "Save Changes" : "Save Follow-Up"}</button></div>
+      <div className="flex justify-end gap-3"><button type="button" onClick={() => { followupCapabilityRequest.current++; setFollowupModalOpen(false); setEditingFollowup(null); }} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm">Cancel</button>{(editingFollowup ? canEditFollowup : canAddFollowup) ? <button type="submit" disabled={saving || complianceTypesLoading || (!editingFollowup && !followupCapabilities)} className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm text-white">{saving ? "Saving..." : editingFollowup ? "Save Changes" : "Save Follow-Up"}</button> : null}</div>
     </form>
   </div></div> : null;
   const complianceTypeField = complianceTypesLoading ? <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-500">Loading compliance types...</p> : complianceTypesError ? <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700">{complianceTypesError}</p> : complianceTypes.length === 0 ? <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-700">No active compliance types available.</p> : <select aria-label="Compliance Type" value={complianceForm.compliance_type_id} onChange={(event) => setComplianceForm((current) => ({ ...current, compliance_type_id: event.target.value }))} required className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm"><option value="">Select compliance type</option>{complianceTypes.map((type) => <option key={type.id} value={type.id}>{type.compliance_name}</option>)}</select>;
@@ -892,6 +898,7 @@ export default function ContractorDetailPage() {
   const bannerStyle = banner === "Compliant" ? "bg-emerald-100 text-emerald-700" : banner === "Expiring Soon" ? "bg-amber-100 text-amber-700" : banner === "Expired" ? "bg-[#7f1d1d] text-white" : banner === "Non-Compliant" ? "bg-red-100 text-red-700" : "bg-sky-100 text-sky-700";
 
   const followupAction = () => {
+    if (!canAddFollowup) return;
     const request = ++followupCapabilityRequest.current;
     setFollowupCapabilities(null);
     void getFollowupCapabilities().then(result => {
@@ -1004,7 +1011,7 @@ export default function ContractorDetailPage() {
 
         <div id="view-follow-up-history" role="tabpanel" aria-labelledby="tab-follow-up-history" hidden={activeSection !== "follow-up-history"} className={styles.workspaceView}>
           <section aria-labelledby="followups-heading" className={`${styles.panel} overflow-hidden rounded-xl border p-4`}>
-            <div className={styles.panelHeading}><div><h2 id="followups-heading">Contractor Follow-Ups</h2><p className={styles.muted}>Follow-up records for this contractor.</p></div><button type="button" onClick={followupAction} className={styles.primaryButton}>+ Add Follow-Up</button></div>
+            <div className={styles.panelHeading}><div><h2 id="followups-heading">Contractor Follow-Ups</h2><p className={styles.muted}>Follow-up records for this contractor.</p></div>{canAddFollowup ? <button type="button" onClick={followupAction} className={styles.primaryButton}>+ Add Follow-Up</button> : null}</div>
             <div className="my-3 flex flex-wrap gap-2"><button type="button" aria-pressed={!followupStatusFilter} className={styles.outlineButton} onClick={() => setFollowupStatusFilter(null)}>All ({followups.length})</button>{followupStatuses.map((status) => <button key={status} type="button" aria-pressed={followupStatusFilter === status} className={styles.outlineButton} onClick={() => setFollowupStatusFilter(status)}>{status} ({followupSummary[status]})</button>)}</div>
             <div className="overflow-x-auto"><table className={styles.historyTable}><thead><tr>{["Follow-Up Date", "Email Sent", "Method", "Subject", "Related Item", "Priority", "Assigned To", "Created By", "Status", "Notes", "Actions"].map((heading) => <th key={heading}>{heading}</th>)}</tr></thead><tbody>{filteredFollowups.map((followup) => <tr key={followup.id}>
               <td className="whitespace-nowrap">{followup.followup_date}</td><td><FollowupEmailSent origin={followup.email_origin} /></td><td>{followup.followup_method}</td><td className="font-semibold">{followup.subject}{followup.description ? <p className="font-normal">{followup.description}</p> : null}</td><td>{getFollowupRelatedLabel(followup, records, complianceTypes)}</td><td>{followup.priority ?? "Unavailable"}</td><td>{followup.priority === undefined ? "Unavailable" : followup.assigned_to ? followupUsers.find(user => user.id === followup.assigned_to)?.name ?? "Unavailable user" : "Unassigned"}</td><td>{followup.priority === undefined ? "Unavailable" : followupUsers.find(user => user.id === followup.created_by)?.name ?? "Unknown"}</td><td>{followup.status}</td><td>{followup.notes || "—"}</td><td><button type="button" onClick={() => openFollowupEdit(followup)} className="text-xs font-semibold text-blue-700">View/Edit</button>{"description" in followup ? <button type="button" onClick={() => setFollowupNotesId(followup.id)} className="ml-2 text-xs font-semibold text-blue-700">Notes</button> : null}</td>
@@ -1027,7 +1034,7 @@ export default function ContractorDetailPage() {
       </div>
       <aside className={styles.rail}>
         <section className={`${styles.panel} ${styles.actionPanel} rounded-xl border p-4`}><h2 className={styles.railHeading}><Style3Icon name="Reports" />Contractor Actions</h2><div className="mt-3 grid gap-2">
-          <button type="button" onClick={followupAction} className="inline-flex min-h-8 items-center justify-center rounded-md bg-[#0864ff] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0755d8]">+ Add Follow-Up</button>
+          {canAddFollowup ? <button type="button" onClick={followupAction} className="inline-flex min-h-8 items-center justify-center rounded-md bg-[#0864ff] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0755d8]">+ Add Follow-Up</button> : null}
           <button type="button" onClick={openEdit} className="inline-flex min-h-8 items-center justify-center gap-2 rounded-md border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="m15 4 5 5-10 10-6 1 1-6zM13 6l5 5M3 22h19" /></svg>Edit Contractor</button>
           {contractor.active ? <button type="button" onClick={() => setDeactivationMode("status")} className={`inline-flex min-h-8 items-center justify-center gap-2 rounded-md border px-3 py-1.5 text-xs font-semibold ${styles.dangerButton}`}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M12 2v10M6 5a9 9 0 1 0 12 0" /></svg>Deactivate Contractor</button> : <button type="button" onClick={() => setConfirmingDeactivate(true)} className="inline-flex min-h-8 items-center justify-center rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">Activate Contractor</button>}
         </div></section>
@@ -1064,7 +1071,7 @@ export default function ContractorDetailPage() {
         <section className={`${styles.panel} rounded-xl border p-4`}><h2 className={styles.railHeading}><Style3Icon name="Calendar" />Last Follow-Up</h2>{lastFollowup ? <div className={styles.lastFollowup}><p>Date: {lastFollowup.followup_date}</p><FollowupEmailSent origin={lastFollowup.email_origin} label /><p>Method: {lastFollowup.followup_method}</p><p className="break-words">Subject: {lastFollowup.subject}</p><button type="button" onClick={() => openFollowupEdit(lastFollowup)} className="pt-2 text-xs font-semibold text-blue-700">View/Edit Follow-Up →</button></div> : <p className={`${styles.muted} mt-3`}>No follow-ups recorded.</p>}</section>
       </aside>
     </div>    {followupModal}
-    {followupNotesId !== null ? <FollowupNotes followupId={followupNotesId} canEdit={profile.system_administrator || Boolean(profile.permissions.find(permission => permission.module === "followups")?.can_edit)} users={followupUsers} onClose={() => setFollowupNotesId(null)} /> : null}
+    {followupNotesId !== null ? <FollowupNotes followupId={followupNotesId} canEdit={canEditFollowup} users={followupUsers} onClose={() => setFollowupNotesId(null)} /> : null}
     {complianceModal}
     {editing ?
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4">

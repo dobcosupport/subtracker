@@ -38,6 +38,7 @@ const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
 const writes = [];
 let failSave = false;
+let readOnlyFollowups = false;
 let nextId = 6;
 try {
   await context.addInitScript(({ storageKey, user }) => localStorage.setItem(storageKey, JSON.stringify({
@@ -54,8 +55,8 @@ try {
       } });
       if (url.pathname === "/api/followups/users") return route.fulfill({ json: { users: [{ id: user.id, name: "Synthetic User", eligible: true }, { id: otherUserId, name: "Other User", eligible: true }] } });
       if (url.pathname.startsWith("/api/")) return route.fulfill({ json: {
-        profile: { auth_user_id: user.id, name: "SYNTHETIC", email: user.email, role: "Administrator", status: "Active", system_administrator: true },
-        permissions: ["dashboard", "imports", "contractors", "compliance", "insurance", "projects", "followups"].map((module) => ({ module, can_view: true, can_manage: true, can_add: true, can_edit: true, can_delete: true })),
+        profile: { auth_user_id: user.id, name: "SYNTHETIC", email: user.email, role: "Administrator", status: "Active", system_administrator: !readOnlyFollowups },
+        permissions: ["dashboard", "imports", "contractors", "compliance", "insurance", "projects", "followups"].map((module) => ({ module, can_view: true, can_manage: true, can_add: module !== "followups" || !readOnlyFollowups, can_edit: module !== "followups" || !readOnlyFollowups, can_delete: true })),
       } });
       return route.continue();
     }
@@ -248,6 +249,16 @@ try {
   await page.getByRole("alert").filter({ hasText: "SYNTHETIC save denied" }).waitFor();
   assert.equal(await related.inputValue(), "insurance:general_liability");
   assert.equal(await editor.isVisible(), true);
+  failSave = false;
+  readOnlyFollowups = true;
+  const writesBeforeReadOnly = writes.length;
+  await page.goto(`${appUrl}/contractors/1?view=follow-up-history`);
+  const readOnlyRow = page.getByRole("row").filter({ hasText: policyFollowup.subject });
+  await readOnlyRow.getByRole("button", { name: "View/Edit", exact: true }).click();
+  assert.equal(await page.getByRole("textbox", { name: "Subject", exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole("button", { name: "Save Changes", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "+ Add Follow-Up", exact: true }).count(), 0);
+  assert.equal(writes.length, writesBeforeReadOnly);
   assert.deepEqual(errors, []);
   assert.ok(writes.every(row => !Object.hasOwn(row, "email_origin") && !Object.hasOwn(row, "sent_at")), "Follow-Up edits never persist an audit timestamp or source projection");
   console.log("PASS: isolated browser creates/reopens General, six compliance categories without records, and three insurance categories");
