@@ -150,22 +150,27 @@ const functionSql = (source, name) => {
     await db.exec("ROLLBACK");
     console.log("PASS: identity migration preserves legacy attribution, validates assignees and records protected history");
     await db.exec(read("supabase\\20261227_followup_internal_reminders.sql"));
+    await db.exec(read("supabase\\20261232_followup_due_reminder_defaults.sql"));
     assert.equal((await db.query("SELECT enabled FROM contractor_followup_reminder_delivery_control")).rows[0].enabled, false);
     await db.exec(`
       BEGIN; SET LOCAL ROLE authenticated;
       SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
       INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject,assigned_to)
       VALUES(12,8,'2026-12-30','Email','Synthetic reminder','00000000-0000-0000-0000-000000000002');
-      INSERT INTO contractor_followup_reminder_settings(followup_id,enabled,recipients,before_7_days,before_3_days,before_1_day,on_due_date,custom_date)
-      VALUES(12,true,'both',true,true,true,true,'2026-12-23');
     `);
+    const defaults = (await db.query("SELECT enabled,on_due_date,recipients FROM contractor_followup_reminder_settings WHERE followup_id=12")).rows;
+    assert.deepEqual(defaults, [{ enabled: true, on_due_date: true, recipients: "both" }], "new reminder defaults to due date and both existing identities");
+    await db.query("UPDATE contractor_followup_reminder_settings SET enabled=false,on_due_date=false WHERE followup_id=12");
+    await db.exec("UPDATE contractor_followups SET followup_date='2027-01-15' WHERE id=12");
+    assert.deepEqual((await db.query("SELECT enabled,on_due_date,followup_id FROM contractor_followup_reminder_settings WHERE followup_id=12")).rows, [{ enabled: false, on_due_date: false, followup_id: 12 }], "date changes preserve explicit opt-out");
+    await db.query("UPDATE contractor_followup_reminder_settings SET enabled=true,on_due_date=true,recipients='both',before_7_days=true,before_3_days=true,before_1_day=true,custom_date='2026-12-23' WHERE followup_id=12");
     const preview = (await db.query("SELECT scheduled_date,recipient_id FROM preview_followup_internal_reminders(12)")).rows;
-    assert.equal(preview.length, 8, "overlapping custom dates and identical recipients are deduplicated");
-    assert.equal(new Set(preview.map(row => `${row.scheduled_date}:${row.recipient_id}`)).size, 8);
+    assert.equal(preview.length, 10, "overlapping custom dates and identical recipients are deduplicated");
+    assert.equal(new Set(preview.map(row => `${row.scheduled_date}:${row.recipient_id}`)).size, 10);
     await db.exec("UPDATE contractor_followups SET status='Closed' WHERE id=12");
     assert.equal((await db.query("SELECT * FROM preview_followup_internal_reminders(12)")).rows.length, 0, "closed follow-ups have no future reminders");
     await db.exec("UPDATE contractor_followups SET status='Open',assigned_to=created_by WHERE id=12");
-    assert.equal((await db.query("SELECT * FROM preview_followup_internal_reminders(12)")).rows.length, 4, "creator and assignee are deduplicated when identical");
+    assert.equal((await db.query("SELECT * FROM preview_followup_internal_reminders(12)")).rows.length, 5, "creator and assignee are deduplicated when identical");
     await db.exec("SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true)");
     assert.equal((await db.query("UPDATE contractor_followup_reminder_settings SET enabled=false WHERE followup_id=12 RETURNING followup_id")).rows.length, 0, "view-only users cannot modify reminder settings");
     await db.exec("ROLLBACK");
@@ -223,13 +228,11 @@ const functionSql = (source, name) => {
       SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
       INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject,assigned_to)
       VALUES(14,8,(now() AT TIME ZONE 'America/New_York')::date+7,'Email','Synthetic delivery','00000000-0000-0000-0000-000000000002');
-      INSERT INTO contractor_followup_reminder_settings(followup_id,enabled,recipients,before_7_days)
-      VALUES(14,true,'both',true);
+      UPDATE contractor_followup_reminder_settings SET enabled=true,recipients='both',before_7_days=true WHERE followup_id=14;
       SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000004',true);
       INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject)
       VALUES(15,8,(now() AT TIME ZONE 'America/New_York')::date+7,'Email','Restricted recipient');
-      INSERT INTO contractor_followup_reminder_settings(followup_id,enabled,recipients,before_7_days)
-      VALUES(15,true,'creator',true);
+      UPDATE contractor_followup_reminder_settings SET enabled=true,recipients='creator',before_7_days=true WHERE followup_id=15;
       INSERT INTO dobco_contacts VALUES('editor@example.invalid',true,false);
       UPDATE contractor_followup_reminder_delivery_control SET enabled=true;
       SELECT set_config('request.jwt.claim.sub','',true);
@@ -264,8 +267,7 @@ const functionSql = (source, name) => {
       SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
       INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject)
       VALUES(16,8,(now() AT TIME ZONE 'America/New_York')::date+7,'Email','Cancelled before delivery');
-      INSERT INTO contractor_followup_reminder_settings(followup_id,enabled,recipients,before_7_days)
-      VALUES(16,true,'creator',true);
+      UPDATE contractor_followup_reminder_settings SET enabled=true,recipients='creator',before_7_days=true WHERE followup_id=16;
       SELECT set_config('request.jwt.claim.sub','',true);
     `);
     reservations = await claim();
@@ -277,8 +279,7 @@ const functionSql = (source, name) => {
       SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000005',true);
       INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject)
       VALUES(18,8,(now() AT TIME ZONE 'America/New_York')::date+7,'Email','Administrator reminder');
-      INSERT INTO contractor_followup_reminder_settings(followup_id,enabled,recipients,before_7_days)
-      VALUES(18,true,'creator',true);
+      UPDATE contractor_followup_reminder_settings SET enabled=true,recipients='creator',before_7_days=true WHERE followup_id=18;
       SELECT set_config('request.jwt.claim.sub','',true);
     `);
     reservations = await claim();
@@ -301,7 +302,7 @@ const functionSql = (source, name) => {
     const generatedId = (await db.query("SELECT followup_id FROM followup_expiration_generation_history WHERE compliance_record_id=101 AND interval_days=90")).rows[0].followup_id;
     await db.exec("BEGIN");
     await db.query("UPDATE contractor_followups SET assigned_to=$1 WHERE id=$2", ["00000000-0000-0000-0000-000000000001", generatedId]);
-    await db.query("INSERT INTO contractor_followup_reminder_settings(followup_id,enabled,recipients,custom_date) VALUES($1,true,'assignee',(now() AT TIME ZONE 'America/New_York')::date)", [generatedId]);
+    await db.query("UPDATE contractor_followup_reminder_settings SET enabled=true,recipients='assignee',custom_date=(now() AT TIME ZONE 'America/New_York')::date WHERE followup_id=$1", [generatedId]);
     await db.exec("UPDATE contractor_followup_reminder_delivery_control SET enabled=true");
     reservations = await claim();
     assert.equal(reservations.length, 1);
@@ -365,13 +366,12 @@ const functionSql = (source, name) => {
       SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
       INSERT INTO contractor_followups(id,contractor_id,followup_date,followup_method,subject)
       VALUES(90001,8,CURRENT_DATE+7,'Email','Cancelled reminder test');
-      INSERT INTO contractor_followup_reminder_settings(followup_id,enabled,recipients,before_7_days)
-      VALUES(90001,true,'creator',true);
+      UPDATE contractor_followup_reminder_settings SET enabled=true,recipients='creator',before_7_days=true WHERE followup_id=90001;
       UPDATE contractor_followups SET status='Cancelled' WHERE id=90001;
     `);
     assert.equal((await db.query("SELECT * FROM preview_followup_internal_reminders(90001)")).rows.length, 0, "cancelled follow-ups have no reminders");
     await db.exec("UPDATE contractor_followups SET status='Open' WHERE id=90001");
-    assert.equal((await db.query("SELECT * FROM preview_followup_internal_reminders(90001)")).rows.length, 1, "reopening restores configured reminder dates");
+    assert.equal((await db.query("SELECT * FROM preview_followup_internal_reminders(90001)")).rows.length, 2, "reopening restores configured 7-day and due-date reminder dates");
     await db.exec("ROLLBACK");
     console.log("PASS: descriptions preserve legacy data and notes are authored, append-only and permission-checked");
   } finally { await db.close(); }
