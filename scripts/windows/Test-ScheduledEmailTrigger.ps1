@@ -10,13 +10,20 @@ using System.Threading.Tasks;
 public class SubTrackerSyntheticHandler : HttpMessageHandler {
     public static int Calls;
     public static int FollowupCalls;
+    public static int ExpirationCalls;
     public static string Bearer;
     public static string FollowupBearer;
+    public static string ExpirationBearer;
     public static int Status = 200;
     public static string Body = "{\"claimed\":0,\"sent\":0,\"blocked\":0,\"deferred\":0,\"failed\":0,\"superseded\":0,\"scheduling\":{\"execution_enabled\":false,\"automatic_delivery_enabled\":true,\"notice\":\"Synthetic disabled worker\"}}";
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
         if (request.RequestUri.Host != "synthetic.invalid" || request.Method != HttpMethod.Get)
             throw new Exception("Unexpected synthetic request");
+        if (request.RequestUri.AbsolutePath == "/api/cron/followup-expirations") {
+            ExpirationCalls++;
+            ExpirationBearer = request.Headers.Authorization.Parameter;
+            return Task.FromResult(new HttpResponseMessage((HttpStatusCode)Status) { Content = new StringContent("{\"enabled\":false,\"generated\":0}") });
+        }
         if (request.RequestUri.AbsolutePath == "/api/cron/followup-reminders") {
             FollowupCalls++;
             FollowupBearer = request.Headers.Authorization.Parameter;
@@ -102,6 +109,7 @@ try {
     [SubTrackerSyntheticHandler]::Status = 200
     [SubTrackerSyntheticHandler]::Body = '{"claimed":0,"sent":0,"blocked":0,"deferred":0,"failed":0,"superseded":0,"scheduling":{"execution_enabled":false,"automatic_delivery_enabled":false,"notice":"Synthetic disabled worker"}}'
     $followupSecret = 'synthetic-followup-trigger-secret'
+    $expirationSecret = 'synthetic-expiration-trigger-secret'
     $followupBytes = [Text.Encoding]::UTF8.GetBytes($followupSecret)
     $protectedFollowup = [Security.Cryptography.ProtectedData]::Protect(
         $followupBytes, $null, [Security.Cryptography.DataProtectionScope]::LocalMachine)
@@ -110,19 +118,25 @@ try {
         ProtectedSecret = [Convert]::ToBase64String($protected)
         FollowupEndpoint = 'https://synthetic.invalid/api/cron/followup-reminders'
         ProtectedFollowupSecret = [Convert]::ToBase64String($protectedFollowup)
+        ExpirationEndpoint = 'https://synthetic.invalid/api/cron/followup-expirations'
+        ProtectedExpirationSecret = [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($expirationSecret), $null, [Security.Cryptography.DataProtectionScope]::LocalMachine))
     } | Export-Clixml -LiteralPath $configurationPath
     $beforeCalls = [SubTrackerSyntheticHandler]::Calls
     $beforeFollowupCalls = [SubTrackerSyntheticHandler]::FollowupCalls
+    $beforeExpirationCalls = [SubTrackerSyntheticHandler]::ExpirationCalls
     $dual = Invoke-SubTrackerWakeup -Path $configurationPath
     if (-not $dual.ok -or [SubTrackerSyntheticHandler]::Calls -ne $beforeCalls + 1 -or
         [SubTrackerSyntheticHandler]::FollowupCalls -ne $beforeFollowupCalls + 1 -or
         [SubTrackerSyntheticHandler]::Bearer -cne $secret -or
         [SubTrackerSyntheticHandler]::FollowupBearer -cne $followupSecret -or
-        $dual.followup.enabled -ne $false -or $dual.followup.accepted -ne 0) {
+        [SubTrackerSyntheticHandler]::ExpirationCalls -ne $beforeExpirationCalls + 1 -or
+        [SubTrackerSyntheticHandler]::ExpirationBearer -cne $expirationSecret -or
+        $dual.followup.enabled -ne $false -or $dual.followup.accepted -ne 0 -or
+        $dual.expiration.enabled -ne $false -or $dual.expiration.generated -ne 0) {
         throw 'Independent Follow-Up reminder wake-up failed.'
     }
     $dualJson = $dual | ConvertTo-Json -Depth 5
-    if ($dualJson -match [regex]::Escape($secret) -or $dualJson -match [regex]::Escape($followupSecret)) { throw 'Dual wake-up result exposed a credential.' }
+    if ($dualJson -match [regex]::Escape($secret) -or $dualJson -match [regex]::Escape($followupSecret) -or $dualJson -match [regex]::Escape($expirationSecret)) { throw 'Dual wake-up result exposed a credential.' }
     [Array]::Clear($followupBytes, 0, $followupBytes.Length)
 
     [pscustomobject]@{ Endpoint = 'http://synthetic.invalid'; ProtectedSecret = [Convert]::ToBase64String($protected) } |

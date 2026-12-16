@@ -77,6 +77,35 @@ function Invoke-SubTrackerWakeup {
                 if ($followupResponse) { $followupResponse.Dispose() }
             }
         }
+        $expiration = $null
+        if ($configuration.PSObject.Properties.Name -contains 'ExpirationEndpoint' -and
+            $configuration.ExpirationEndpoint -and
+            $configuration.PSObject.Properties.Name -contains 'ProtectedExpirationSecret') {
+            $expirationEndpoint = [Uri]$configuration.ExpirationEndpoint
+            if ($expirationEndpoint.Scheme -ne 'https' -or $expirationEndpoint.UserInfo -or $expirationEndpoint.Query -or $expirationEndpoint.Fragment) {
+                throw 'Expiration trigger endpoint must be HTTPS without credentials, query parameters or a fragment.'
+            }
+            $expirationBytes = [System.Security.Cryptography.ProtectedData]::Unprotect(
+                [Convert]::FromBase64String($configuration.ProtectedExpirationSecret),
+                $null,
+                [System.Security.Cryptography.DataProtectionScope]::LocalMachine)
+            try {
+                $expirationRequest = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, $expirationEndpoint)
+                $expirationRequest.Headers.Authorization = New-Object System.Net.Http.Headers.AuthenticationHeaderValue(
+                    'Bearer', [Text.Encoding]::UTF8.GetString($expirationBytes))
+                $expirationResponse = $client.SendAsync($expirationRequest).GetAwaiter().GetResult()
+                if (-not $expirationResponse.IsSuccessStatusCode) {
+                    $expiration = [ordered]@{ ok = $false; error = ('Expiration wake-up failed with HTTP {0}.' -f [int]$expirationResponse.StatusCode) }
+                } else {
+                    $expiration = $expirationResponse.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
+                }
+            }
+            finally {
+                if ($expirationBytes) { [Array]::Clear($expirationBytes, 0, $expirationBytes.Length) }
+                if ($expirationRequest) { $expirationRequest.Dispose() }
+                if ($expirationResponse) { $expirationResponse.Dispose() }
+            }
+        }
         return [ordered]@{
             checked_at = [DateTime]::UtcNow.ToString('o')
             ok = $true
@@ -88,6 +117,7 @@ function Invoke-SubTrackerWakeup {
             superseded = $result.superseded
             scheduling = $result.scheduling
             followup = $followup
+            expiration = $expiration
         }
     }
     finally {

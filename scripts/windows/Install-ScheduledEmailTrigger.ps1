@@ -6,6 +6,8 @@ param(
     [Security.SecureString]$Secret,
     [Uri]$FollowupEndpoint,
     [Security.SecureString]$FollowupSecret,
+    [Uri]$ExpirationEndpoint,
+    [Security.SecureString]$ExpirationSecret,
     [string]$InstallDirectory = (Join-Path $env:ProgramData 'SubTracker\ScheduledEmailTrigger'),
     [string]$TaskName = 'SubTracker Scheduled Email Wakeup'
 )
@@ -26,7 +28,14 @@ if ($FollowupEndpoint -and ($FollowupEndpoint.Scheme -ne 'https' -or $FollowupEn
 if (($FollowupEndpoint -and -not $FollowupSecret) -or ($FollowupSecret -and -not $FollowupEndpoint)) {
     throw 'Follow-Up endpoint and secret must be configured together.'
 }
+if ($ExpirationEndpoint -and ($ExpirationEndpoint.Scheme -ne 'https' -or $ExpirationEndpoint.UserInfo -or $ExpirationEndpoint.Query -or $ExpirationEndpoint.Fragment)) {
+    throw 'Use an HTTPS expiration endpoint without credentials, query parameters or a fragment.'
+}
+if (($ExpirationEndpoint -and -not $ExpirationSecret) -or ($ExpirationSecret -and -not $ExpirationEndpoint)) {
+    throw 'Expiration endpoint and secret must be configured together.'
+}
 if ($FollowupSecret -and $FollowupSecret.Length -lt 32) { throw 'Use a Follow-Up trigger secret of at least 32 characters.' }
+if ($ExpirationSecret -and $ExpirationSecret.Length -lt 32) { throw 'Use an expiration trigger secret of at least 32 characters.' }
 if ($Secret.Length -lt 32) { throw 'Use a trigger secret of at least 32 characters.' }
 if (Test-Path -LiteralPath $InstallDirectory) {
     throw 'Trigger installation directory already exists. Review the existing installation before replacing it.'
@@ -71,6 +80,22 @@ try {
         finally {
             if ($followupBytes) { [Array]::Clear($followupBytes, 0, $followupBytes.Length) }
             if ($followupPointer -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($followupPointer) }
+        }
+    }
+    if ($ExpirationEndpoint -and $ExpirationSecret) {
+        $expirationPointer = [IntPtr]::Zero
+        $expirationBytes = $null
+        try {
+            $expirationPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($ExpirationSecret)
+            $expirationBytes = [Text.Encoding]::UTF8.GetBytes([Runtime.InteropServices.Marshal]::PtrToStringBSTR($expirationPointer))
+            $protectedExpiration = [Security.Cryptography.ProtectedData]::Protect(
+                $expirationBytes, $null, [Security.Cryptography.DataProtectionScope]::LocalMachine)
+            $configuration['ExpirationEndpoint'] = $ExpirationEndpoint.AbsoluteUri
+            $configuration['ProtectedExpirationSecret'] = [Convert]::ToBase64String($protectedExpiration)
+        }
+        finally {
+            if ($expirationBytes) { [Array]::Clear($expirationBytes, 0, $expirationBytes.Length) }
+            if ($expirationPointer -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($expirationPointer) }
         }
     }
     [pscustomobject]$configuration | Export-Clixml -LiteralPath $configurationPath
