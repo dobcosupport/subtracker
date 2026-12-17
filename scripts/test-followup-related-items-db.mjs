@@ -221,6 +221,7 @@ const functionSql = (source, name) => {
     `);
     await db.exec(read("supabase\\20261228_followup_expiration_generation.sql"));
     await db.exec(read("supabase\\20261229_followup_internal_reminder_delivery.sql"));
+    await db.exec(read("supabase\\20261233_followup_internal_user_recipients.sql"));
     const claim = async () => (await db.query("SELECT claim_followup_internal_reminders(1,1) AS reservations")).rows[0].reservations;
     assert.deepEqual(await claim(), [], "disabled delivery never reserves reminders");
     await db.exec(`
@@ -234,6 +235,7 @@ const functionSql = (source, name) => {
       VALUES(15,8,(now() AT TIME ZONE 'America/New_York')::date+7,'Email','Restricted recipient');
       UPDATE contractor_followup_reminder_settings SET enabled=true,recipients='creator',before_7_days=true WHERE followup_id=15;
       INSERT INTO dobco_contacts VALUES('editor@example.invalid',true,false);
+      INSERT INTO contractor_contacts VALUES('viewer@example.invalid',true,false);
       UPDATE contractor_followup_reminder_delivery_control SET enabled=true;
       SELECT set_config('request.jwt.claim.sub','',true);
     `);
@@ -244,15 +246,13 @@ const functionSql = (source, name) => {
     await db.exec("UPDATE communication_channel_settings SET internal_email_enabled=true");
     let reservations = await claim();
     assert.equal(reservations.length, 1, "one eligible user is reserved at a time");
-    assert.equal(reservations[0].recipient, "viewer@example.invalid", "a matching opt-out suppresses the other address");
+    assert.equal(reservations[0].recipient, "editor@example.invalid", "active user remains eligible despite matching Dobco contact opt-out");
     assert.notEqual(reservations[0].recipient, "restricted@example.invalid", "users without contractor access are not recipients");
     assert.equal((await db.query("SELECT confirm_followup_internal_reminder($1,$2,1) AS allowed", [reservations[0].token, reservations[0].recipient])).rows[0].allowed, true);
     await db.query("SELECT finish_followup_internal_reminder($1,'accepted')", [reservations[0].token]);
-    assert.deepEqual(await claim(), [], "an opted-out address is never reserved");
-    await db.exec("UPDATE dobco_contacts SET receives_internal_email=true WHERE email='editor@example.invalid'");
     reservations = await claim();
     assert.equal(reservations.length, 1);
-    assert.equal(reservations[0].recipient, "editor@example.invalid");
+    assert.equal(reservations[0].recipient, "viewer@example.invalid", "active user remains eligible despite matching contractor contact opt-out");
     assert.equal((await db.query("SELECT confirm_followup_internal_reminder($1,$2,1) AS allowed", [reservations[0].token, reservations[0].recipient])).rows[0].allowed, true);
     await db.exec(`DO $$ BEGIN
       BEGIN PERFORM finish_followup_internal_reminder(NULL,NULL); RAISE EXCEPTION 'Null outcome accepted';
