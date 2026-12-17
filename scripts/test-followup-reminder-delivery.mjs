@@ -120,8 +120,13 @@ test("in-app due reminders are independent of email delivery", async () => {
     date.setUTCDate(date.getUTCDate() + 7);
     return date.toISOString().slice(0, 10);
   })();
+  let inAppEnabled = true;
+  let emailEnabled = false;
   const admin = { from(table) {
-    const query = { select() { return query; }, in() { return query; }, then(resolve) { return resolve({ data: table === "contractor_followups"
+    const query = { select() { return query; }, in() { return query; }, eq() { return query; }, single() {
+      assert.equal(table, "contractor_followup_reminder_delivery_control");
+      return Promise.resolve({ data: { in_app_enabled: inAppEnabled, enabled: emailEnabled }, error: null });
+    }, then(resolve) { return resolve({ data: table === "contractor_followups"
       ? [{ id: 7, contractor_id: 14, followup_date: followupDate, subject: "Synthetic popup", status: "Open", created_by: token, assigned_to: token, contractor: { company_name: "ABCO Electric LLC" } },
          { id: 8, contractor_id: 14, followup_date: followupDate, subject: "Completed popup", status: "Resolved", created_by: token, assigned_to: token, contractor: { company_name: "ABCO Electric LLC" } }]
       : [{ followup_id: 7, enabled: true, recipients: "both", before_7_days: true, before_3_days: false, before_1_day: false, on_due_date: false, custom_date: null },
@@ -136,6 +141,47 @@ test("in-app due reminders are independent of email delivery", async () => {
   assert.equal(response.status, 200);
   assert.deepEqual(result.due.map(item => item.id), [7]);
   assert.equal(result.due[0].contractor, "ABCO Electric LLC");
+  inAppEnabled = false;
+  emailEnabled = true;
+  const disabled = await route.GET(new Request("http://localhost"));
+  assert.deepEqual((await disabled.json()).due, []);
+  inAppEnabled = true;
+  const reenabled = await route.GET(new Request("http://localhost"));
+  assert.deepEqual((await reenabled.json()).due.map(item => item.id), [7]);
+});
+
+test("administrator reminder controls persist independently and reject unauthorized changes", async () => {
+  const state = { enabled: false, in_app_enabled: true };
+  let profile = { auth_user_id: token, role: "Administrator", system_administrator: false };
+  const admin = {
+    from(table) {
+      const query = { select() { return query; }, eq() { return query; },
+        async single() { return { data: { ...state }, error: null }; },
+        async maybeSingle() { return { data: { settings_revision: 3, authentication_status: "Verified", delivery_status: "Accepted by Graph" }, error: null }; } };
+      assert.ok(["contractor_followup_reminder_delivery_control", "microsoft_email_connection_state"].includes(table));
+      return query;
+    },
+    async rpc(name, args) {
+      assert.equal(name, "save_followup_reminder_control");
+      assert.equal(args.p_actor, token);
+      state[args.p_control === "email" ? "enabled" : "in_app_enabled"] = args.p_enabled;
+      return { data: { email_enabled: state.enabled, in_app_enabled: state.in_app_enabled }, error: null };
+    },
+  };
+  const route = load("src/app/api/admin/followup-reminder-controls/route.ts", {
+    "@/lib/server-admin": { AdminApiError: ApiError, requireModulePermission: async () => ({ admin, profile }),
+      jsonError: error => Response.json({ error: error.message }, { status: error.status ?? 500 }) },
+    "@/lib/server-communication-email-delivery": { savedEmailSettings: async () => ({ revision: 3, enabled: true, automated_enabled: true, internal_email_enabled: true }), assertEmailDeliveryReady() {} },
+  }, { FOLLOWUP_REMINDER_ENABLED: "true", FOLLOWUP_REMINDER_SECRET: "x".repeat(32), FOLLOWUP_REMINDER_APP_ORIGIN: "https://example.invalid" });
+  const patch = (control, enabled) => route.PATCH(new Request("http://localhost", { method: "PATCH", body: JSON.stringify({ control, enabled }) }));
+  assert.equal((await (await route.GET(new Request("http://localhost"))).json()).email_ready, true);
+  assert.equal((await patch("in_app", false)).status, 200);
+  assert.equal((await patch("email", true)).status, 200);
+  assert.deepEqual(state, { enabled: true, in_app_enabled: false });
+  assert.equal((await patch("email", "false")).status, 400);
+  profile = { ...profile, role: "Compliance Manager" };
+  assert.equal((await patch("in_app", true)).status, 403);
+  assert.deepEqual(state, { enabled: true, in_app_enabled: false });
 });
 
 test("cancelled eligibility never calls the email provider", async () => {

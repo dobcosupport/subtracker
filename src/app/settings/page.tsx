@@ -3,6 +3,7 @@
 import { useState } from "react";
 import CommunicationChannelSettings from "@/components/CommunicationChannelSettings";
 import CommunicationTemplatesPanel from "@/components/CommunicationTemplatesPanel";
+import FollowupReminderSettings from "@/components/FollowupReminderSettings";
 
 const settingsTabs = ["General", "Email", "Text Messaging", "Templates"] as const;
 type SettingsTab = (typeof settingsTabs)[number];
@@ -48,6 +49,7 @@ export default function SettingsPage() {
             <>
               <h2 className="text-lg font-semibold text-slate-900">Application Settings</h2>
               <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Configure workspace preferences and application behavior.</p>
+              <FollowupReminderSettings />
             </>
           ) : null}
           {activeTab === "Email" ? <CommunicationChannelSettings key="email" channel="email" /> : null}

@@ -43,6 +43,8 @@ try {
     }
     if (url.pathname === "/__nextjs_original-stack-frames") return route.fulfill({ json: [] });
     if (url.pathname === "/api/admin/bootstrap") return route.fulfill({ json: {} });
+    if (url.pathname === "/api/followups/reminders/due") return route.fulfill({ json: { due: [] } });
+    if (url.pathname === "/api/admin/followup-reminder-controls") return route.fulfill({ json: { email_enabled: true, in_app_enabled: true, email_ready: true } });
     if (url.pathname === "/api/auth/session") return route.fulfill({ json: {
       profile: { auth_user_id: id, name: "Synthetic actor", email: user.email, role: "Synthetic", status: "Active", system_administrator: false },
       permissions: roles.map((entry) => Object.assign({ role: "Synthetic", module: entry }, ...["view", "add", "edit", "delete", "manage"].map((action) => ({ [`can_${action}`]: permitted(entry, action) })))),

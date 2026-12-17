@@ -11,6 +11,14 @@ function easternDate(date = new Date()) {
 export async function GET(request: Request) {
   try {
     const { admin, actor } = await requireModulePermission(request, "followups", "view");
+    const control = await admin.from("contractor_followup_reminder_delivery_control")
+      .select("in_app_enabled").eq("singleton", true).single();
+    if (control.error || typeof control.data?.in_app_enabled !== "boolean") {
+      throw new AdminApiError("Unable to load Follow-Up reminder settings.", 503);
+    }
+    if (!control.data.in_app_enabled) {
+      return Response.json({ due: [] }, { headers: { "Cache-Control": "no-store" } });
+    }
     const today = easternDate();
     const [followups, settings] = await Promise.all([
       admin.from("contractor_followups")

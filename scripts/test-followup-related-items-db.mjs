@@ -222,6 +222,17 @@ const functionSql = (source, name) => {
     await db.exec(read("supabase\\20261228_followup_expiration_generation.sql"));
     await db.exec(read("supabase\\20261229_followup_internal_reminder_delivery.sql"));
     await db.exec(read("supabase\\20261233_followup_internal_user_recipients.sql"));
+    await db.exec(read("supabase\\20261234_followup_reminder_controls.sql"));
+    assert.deepEqual((await db.query("SELECT enabled,in_app_enabled FROM contractor_followup_reminder_delivery_control")).rows[0],
+      { enabled: false, in_app_enabled: true }, "migration preserves the existing email gate and enables in-app by default");
+    await assert.rejects(db.query("SELECT save_followup_reminder_control($1,'email',true)", ["00000000-0000-0000-0000-000000000001"]), /Administrator permission required/);
+    const adminId = "00000000-0000-0000-0000-000000000005";
+    await db.query("SELECT save_followup_reminder_control($1,'in_app',false)", [adminId]);
+    await db.query("SELECT save_followup_reminder_control($1,'email',true)", [adminId]);
+    assert.deepEqual((await db.query("SELECT enabled,in_app_enabled FROM contractor_followup_reminder_delivery_control")).rows[0],
+      { enabled: true, in_app_enabled: false }, "controls persist independently");
+    await db.query("SELECT save_followup_reminder_control($1,'email',false)", [adminId]);
+    await db.query("SELECT save_followup_reminder_control($1,'in_app',true)", [adminId]);
     const claim = async () => (await db.query("SELECT claim_followup_internal_reminders(1,1) AS reservations")).rows[0].reservations;
     assert.deepEqual(await claim(), [], "disabled delivery never reserves reminders");
     await db.exec(`
