@@ -4,11 +4,12 @@ import { assertEmailDeliveryReady, savedEmailSettings } from "@/lib/server-commu
 export async function GET(request: Request) {
   try {
     const { admin } = await requireModulePermission(request, "settings", "view");
-    const [control, connection] = await Promise.all([
+    const [control, connection, emailPolicy] = await Promise.all([
       admin.from("contractor_followup_reminder_delivery_control").select("enabled,in_app_enabled").eq("singleton", true).single(),
       admin.from("microsoft_email_connection_state").select("settings_revision,authentication_status,delivery_status").eq("channel", "email").maybeSingle(),
+      admin.from("communication_channel_settings").select("enabled,automated_enabled,internal_email_enabled,revision").eq("channel", "email").single(),
     ]);
-    if (control.error || !control.data || connection.error) throw new AdminApiError("Unable to load Follow-Up reminder settings.", 503);
+    if (control.error || !control.data || connection.error || emailPolicy.error || !emailPolicy.data) throw new AdminApiError("Unable to load Follow-Up reminder settings.", 503);
     let emailReady = false;
     try {
       const settings = await savedEmailSettings(admin);
@@ -17,7 +18,8 @@ export async function GET(request: Request) {
       emailReady = Boolean(process.env.FOLLOWUP_REMINDER_ENABLED === "true"
         && (process.env.FOLLOWUP_REMINDER_SECRET?.length ?? 0) >= 32
         && origin.protocol === "https:" && !origin.username && !origin.password && origin.pathname === "/" && !origin.search && !origin.hash
-        && settings.enabled && settings.automated_enabled && settings.internal_email_enabled
+        && emailPolicy.data.enabled && emailPolicy.data.automated_enabled && emailPolicy.data.internal_email_enabled
+        && emailPolicy.data.revision === settings.revision
         && connection.data?.settings_revision === settings.revision
         && connection.data.authentication_status === "Verified" && connection.data.delivery_status === "Accepted by Graph");
     } catch { emailReady = false; }

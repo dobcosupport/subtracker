@@ -153,12 +153,14 @@ test("in-app due reminders are independent of email delivery", async () => {
 test("administrator reminder controls persist independently and reject unauthorized changes", async () => {
   const state = { enabled: false, in_app_enabled: true };
   let profile = { auth_user_id: token, role: "Administrator", system_administrator: false };
+  const emailPolicy = { revision: 3, enabled: true, automated_enabled: true, internal_email_enabled: true };
   const admin = {
     from(table) {
       const query = { select() { return query; }, eq() { return query; },
-        async single() { return { data: { ...state }, error: null }; },
+        async single() { return { data: table === "communication_channel_settings"
+          ? { ...emailPolicy } : { ...state }, error: null }; },
         async maybeSingle() { return { data: { settings_revision: 3, authentication_status: "Verified", delivery_status: "Accepted by Graph" }, error: null }; } };
-      assert.ok(["contractor_followup_reminder_delivery_control", "microsoft_email_connection_state"].includes(table));
+      assert.ok(["contractor_followup_reminder_delivery_control", "microsoft_email_connection_state", "communication_channel_settings"].includes(table));
       return query;
     },
     async rpc(name, args) {
@@ -171,10 +173,13 @@ test("administrator reminder controls persist independently and reject unauthori
   const route = load("src/app/api/admin/followup-reminder-controls/route.ts", {
     "@/lib/server-admin": { AdminApiError: ApiError, requireModulePermission: async () => ({ admin, profile }),
       jsonError: error => Response.json({ error: error.message }, { status: error.status ?? 500 }) },
-    "@/lib/server-communication-email-delivery": { savedEmailSettings: async () => ({ revision: 3, enabled: true, automated_enabled: true, internal_email_enabled: true }), assertEmailDeliveryReady() {} },
+    "@/lib/server-communication-email-delivery": { savedEmailSettings: async () => ({ revision: 3, enabled: true, automated_enabled: true }), assertEmailDeliveryReady() {} },
   }, { FOLLOWUP_REMINDER_ENABLED: "true", FOLLOWUP_REMINDER_SECRET: "x".repeat(32), FOLLOWUP_REMINDER_APP_ORIGIN: "https://example.invalid" });
   const patch = (control, enabled) => route.PATCH(new Request("http://localhost", { method: "PATCH", body: JSON.stringify({ control, enabled }) }));
   assert.equal((await (await route.GET(new Request("http://localhost"))).json()).email_ready, true);
+  emailPolicy.internal_email_enabled = false;
+  assert.equal((await (await route.GET(new Request("http://localhost"))).json()).email_ready, false);
+  emailPolicy.internal_email_enabled = true;
   assert.equal((await patch("in_app", false)).status, 200);
   assert.equal((await patch("email", true)).status, 200);
   assert.deepEqual(state, { enabled: true, in_app_enabled: false });
