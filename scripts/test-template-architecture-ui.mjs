@@ -60,9 +60,10 @@ try {
     if (!url.pathname.startsWith("/api/")) return route.continue();
     const input = request.method() !== "GET" ? request.postDataJSON() : null;
     if (url.pathname === "/api/admin/bootstrap") return route.fulfill({ json: {} });
+    if (url.pathname === "/api/followups/reminders/due") return route.fulfill({ json: { due: [] } });
     if (url.pathname === "/api/auth/session") return route.fulfill({ json: {
       profile: { auth_user_id: user.id, name: "LOCAL FIXTURE — NO REAL EMAIL", role: "Fixture", status: "Active", system_administrator: false },
-      permissions: ["settings", "contractors", "projects", "compliance", "communications_content", "communications_summary", "communications_delivery"]
+      permissions: ["settings", "contractors", "projects", "compliance", "communications_content", "communications_summary", "communications_delivery", "communications_templates"]
         .map(module => ({ module, can_view: true, can_add: true, can_edit: true, can_manage: true })),
     } });
     if (url.pathname === "/api/admin/communication-templates") return route.fulfill({ json: { templates: [template], next_offset: null } });
@@ -160,9 +161,8 @@ try {
     assert.equal(await followupCheckbox.isChecked(), true, "Template default ON populates an editable message choice");
     await addRecipient();
     await page.getByRole("button", { name: "+ Add project, contractor or compliance item", exact: true }).click();
-    await page.getByLabel("Relationship type").selectOption("compliance");
-    await page.getByRole("button", { name: "Find", exact: true }).click();
-    await page.getByRole("button", { name: "NJ PWC | Active", exact: true }).click();
+    await page.getByLabel("Related compliance record", { exact: true }).selectOption("10");
+    await page.getByRole("button", { name: "Apply", exact: true }).click();
   }
   await compose();
   await page.getByRole("button", { name: "Preview", exact: true }).click();
@@ -178,8 +178,8 @@ try {
   if (process.env.TEST_SCREENSHOT_DIR) await preview.screenshot({ path: path.join(process.env.TEST_SCREENSHOT_DIR, "abco-rendered-preview-with-followup.png"), animations: "disabled" });
   await preview.getByRole("button", { name: "Close Preview" }).click();
   await page.getByLabel("Subject", { exact: true }).fill(renderMessage(template.subject, values).text);
-  await page.getByLabel("Message", { exact: true }).fill(renderMessage(template.body, values).text);
-  await page.getByLabel("Message", { exact: true }).blur();
+  await page.getByLabel("Message Body", { exact: true }).fill(renderMessage(template.body, values).text);
+  await page.getByLabel("Message Body", { exact: true }).blur();
   await screenshot("new-message-followup-rendered-compliance");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.getByRole("status").filter({ hasText: "Linked Follow-Up #1 created" }).waitFor();
@@ -212,7 +212,7 @@ try {
     if (scenario.checked) await page.getByLabel("Follow-Up Subject", { exact: true }).fill("Review {{contractor_name}}");
     await addRecipient();
     await page.getByLabel("Subject", { exact: true }).fill(scenario.name);
-    await page.getByLabel("Message", { exact: true }).fill("Hello {{contractor_name}}, this is a local fixture.");
+    await page.getByLabel("Message Body", { exact: true }).fill("Hello {{contractor_name}}, this is a local fixture.");
     const beforeGraph = graph.length, beforeFollowups = followups.size;
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await page.getByRole("status").filter({ hasText: "Sent." }).waitFor();
@@ -233,7 +233,7 @@ try {
     }
     await addRecipient();
     await page.getByLabel("Subject", { exact: true }).fill(`Scheduled choice ${enabled}`);
-    await page.getByLabel("Message", { exact: true }).fill("Reviewed local schedule.");
+    await page.getByLabel("Message Body", { exact: true }).fill("Reviewed local schedule.");
     const beforeGraph = graph.length, beforeFollowups = followups.size;
     await page.getByRole("button", { name: "Schedule", exact: true }).click();
     const dialog = page.getByRole("dialog");

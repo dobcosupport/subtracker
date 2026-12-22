@@ -25,6 +25,7 @@ export const APP_MODULES = [
   "communications_summary",
   "communications_content",
   "communications_delivery",
+  "communications_templates",
   "company_merge",
 ] as const;
 

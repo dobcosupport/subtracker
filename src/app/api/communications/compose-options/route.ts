@@ -49,6 +49,7 @@ export async function GET(request: Request) {
       });
     }
     if (kind === "templates") {
+      await requireModulePermission(request, "communications_templates", "view");
       const { data, error } = await admin.from("communication_templates").select(templateColumns).eq("is_active", true).order("name").order("id").range(from, to);
       checkDatabaseError(error);
       return Response.json({ rows: (data ?? []).map(template => ({ ...template,

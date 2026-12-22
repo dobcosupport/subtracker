@@ -1,11 +1,10 @@
-import { AdminApiError, requireModulePermission, writeAdministrationAudit } from "@/lib/server-admin";
+import { requireModulePermission, writeAdministrationAudit } from "@/lib/server-admin";
 import { CommunicationInputError, communicationId } from "@/lib/communications";
 import { checkDatabaseError, communicationError } from "@/lib/server-communications";
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const { admin, profile } = await requireModulePermission(request, "settings", "manage");
-    if (!profile.system_administrator && profile.role !== "Administrator") throw new AdminApiError("Administrator approval is required.", 403);
+    const { admin, profile } = await requireModulePermission(request, "communications_templates", "manage");
     const id = communicationId((await context.params).id);
     const value: unknown = await request.json();
     if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => key !== "revision")

@@ -5,7 +5,7 @@ import { adminFetch } from "@/lib/admin-client";
 import { APP_MODULES, type RolePermission } from "@/types/user-management";
 
 type RoleEntry = { role: string; is_system: boolean; description?: string | null; created_at?: string };
-type PermissionField = "can_view" | "can_add" | "can_edit" | "can_delete";
+type PermissionField = "can_view" | "can_add" | "can_edit" | "can_delete" | "can_manage";
 
 const moduleLabels: Record<(typeof APP_MODULES)[number], string> = {
   dashboard: "Dashboard",
@@ -27,6 +27,7 @@ const moduleLabels: Record<(typeof APP_MODULES)[number], string> = {
   communications_summary: "Communications Summary",
   communications_content: "Communications Content",
   communications_delivery: "Communications Delivery",
+  communications_templates: "Communications Templates",
   company_merge: "Company Merge Administration",
 };
 
@@ -87,9 +88,14 @@ export default function RolesPermissionsPage() {
         return [...current.filter((permission) => permission.role !== selectedRole || permission.module !== module), updated];
       }
       const communications = module.startsWith("communications_");
-      const viewOnly = module === "communications_summary" || module === "communications_delivery";
       if (field === "all") {
-        updated = { ...existing, can_view: checked, can_add: !viewOnly && checked, can_edit: !viewOnly && checked, can_delete: !communications && checked, can_manage: !viewOnly && checked };
+        if (module === "communications_delivery") {
+          updated = { ...existing, can_view: checked, can_manage: checked, can_add: false, can_edit: false, can_delete: false };
+        } else if (module === "communications_templates") {
+          updated = { ...existing, can_view: checked, can_add: checked, can_edit: checked, can_delete: checked, can_manage: checked };
+        } else {
+          updated = { ...existing, can_view: checked, can_add: checked, can_edit: checked, can_delete: false, can_manage: module === "communications_content" ? checked : false };
+        }
       } else {
         updated = { ...existing, [field]: checked };
         if (!communications && field === "can_view" && !checked) {
@@ -99,7 +105,8 @@ export default function RolesPermissionsPage() {
         } else if (!communications && field !== "can_view" && checked) {
           updated.can_view = true;
         }
-        updated.can_manage = updated.can_add || updated.can_edit || updated.can_delete;
+        if (module === "communications_content") updated.can_manage = updated.can_add || updated.can_edit;
+        if (module === "communications_delivery" && field !== "can_manage") updated.can_manage = field === "can_view" ? updated.can_manage : false;
       }
       return [...current.filter((permission) => permission.role !== selectedRole || permission.module !== module), updated];
     });
@@ -135,7 +142,7 @@ export default function RolesPermissionsPage() {
         method: "PATCH",
         body: JSON.stringify({
           role: selectedRole,
-          permissions: currentPermissions.map(({ module, can_view, can_add, can_edit, can_delete }) => ({ module, can_view, can_add, can_edit, can_delete })),
+          permissions: currentPermissions.map(({ module, can_view, can_add, can_edit, can_delete, can_manage }) => ({ module, can_view, can_add, can_edit, can_delete, can_manage })),
         }),
       });
       const result = await response.json() as { error?: string };
@@ -275,20 +282,32 @@ export default function RolesPermissionsPage() {
                   );
                 }
                 const communications = permission.module.startsWith("communications_");
-                const viewOnly = permission.module === "communications_summary" || permission.module === "communications_delivery";
-                const allChecked = permission.can_view && (viewOnly || (permission.can_add && permission.can_edit && (communications || permission.can_delete)));
+                const viewOnly = permission.module === "communications_summary";
+                const allChecked = permission.module === "communications_delivery"
+                  ? permission.can_view && permission.can_manage
+                  : permission.module === "communications_templates"
+                    ? permission.can_view && permission.can_add && permission.can_edit && permission.can_delete && permission.can_manage
+                    : permission.can_view && (viewOnly || (permission.can_add && permission.can_edit));
                 const controls: Array<{ field: PermissionField | "all"; checked: boolean; label: string }> = [
                   { field: "all", checked: allChecked, label: "All" },
                   { field: "can_view", checked: permission.can_view, label: "View" },
                   { field: "can_add", checked: permission.can_add, label: "Add" },
                   { field: "can_edit", checked: permission.can_edit, label: "Edit" },
                   { field: "can_delete", checked: permission.can_delete, label: "Delete" },
+                  { field: "can_manage", checked: permission.can_manage, label: "Manage" },
                 ];
                 return (
                   <tr key={permission.module} className="border-b border-slate-100 last:border-0">
                     <th scope="row" className="px-4 py-3 text-sm font-medium text-slate-800">{moduleLabels[permission.module]}</th>
-                    {controls.map((control) => <td key={control.field} className="px-4 py-3"><input type="checkbox" aria-label={`${control.label} ${moduleLabels[permission.module]}`} checked={control.checked} disabled={selectedRole === "Administrator" || (communications && control.field === "can_delete") || (viewOnly && control.field !== "all" && control.field !== "can_view")} onChange={(event) => updatePermission(permission.module, control.field, event.target.checked)} className="h-4 w-4 accent-indigo-600 disabled:opacity-50" /></td>)}
-                    <td className="px-4 py-3 text-xs text-slate-400">—</td>
+                    {controls.map((control) => {
+                      const disabled = selectedRole === "Administrator"
+                        || (permission.module === "communications_summary" && control.field !== "all" && control.field !== "can_view")
+                        || (permission.module === "communications_delivery" && !["all", "can_view", "can_manage"].includes(control.field))
+                        || (permission.module === "communications_content" && control.field === "can_manage")
+                        || (permission.module === "communications_templates" && false)
+                        || (communications && permission.module !== "communications_templates" && control.field === "can_delete");
+                      return <td key={control.field} className="px-4 py-3"><input type="checkbox" aria-label={`${control.label} ${moduleLabels[permission.module]}`} checked={control.checked} disabled={disabled} onChange={(event) => updatePermission(permission.module, control.field, event.target.checked)} className="h-4 w-4 accent-indigo-600 disabled:opacity-50" /></td>;
+                    })}
                   </tr>
                 );
               })}

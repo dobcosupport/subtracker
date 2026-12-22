@@ -33,7 +33,7 @@ const settings = { channel: "email", provider: "microsoft_365", enabled: true, a
 const drafts = new Map(), writes = [], errors = [], sent = [], plans = [];
 const followupRetries = [];
 let followupRecoveryId = null, followupRecovered = false;
-let grants = ["communications_content", "communications_summary", "communications_delivery", "settings", "projects", "contractors", "compliance"];
+let grants = ["communications_content", "communications_summary", "communications_delivery", "communications_templates", "settings", "projects", "contractors", "compliance"];
 let pending = false, failSave = false, failSend = false, editPermission = true, providerReady = true;
 let draftReadGate = null;
 let draftReadStarted = null;
@@ -130,6 +130,7 @@ try {
       Object.assign(copy, input, { revision: copy.revision + 1 });
       return route.fulfill({ json: { id: copy.id, revision: copy.revision } });
     }
+    if (url.pathname === "/api/followups/reminders/due") return route.fulfill({ json: { due: [] } });
     if (url.pathname === "/api/admin/dobco-contacts") return route.fulfill({ json: { contacts: [] } });
     if (url.pathname === "/api/admin/communication-settings/email") return route.fulfill({ json: { settings, email_controls: controls } });
     if (url.pathname === "/api/admin/scheduled-email") {

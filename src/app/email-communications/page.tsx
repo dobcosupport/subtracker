@@ -24,8 +24,9 @@ export default function EmailCommunicationsPage() {
   const [composerKey, setComposerKey] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const [contactType, setContactType] = useState("dobco");
-  const { permissions } = useSessionProfile();
+  const { permissions, system_administrator } = useSessionProfile();
   const canViewSettings = canAccessModule(permissions, "settings");
+  const canViewTemplates = system_administrator || canAccessModule(permissions, "communications_templates", "view");
   const canCompose = canAccessModule(permissions, "communications_content", "add");
   const canEdit = canAccessModule(permissions, "communications_content", "edit");
   function edit(id: string) { setDraft(id); setComposerKey(i => i + 1); setArea("New Message"); }
@@ -51,7 +52,7 @@ export default function EmailCommunicationsPage() {
           <EmailHistory folder={folder} refresh={refresh} onEdit={edit} />
         </section> : null)}
         {area === "Templates" ? <section id="email-panel-4" role="tabpanel" aria-labelledby="email-tab-4" className={styles.panel}>
-          {canViewSettings ? <CommunicationTemplatesPanel /> : <p className={styles.hint}>Settings View permission is required.</p>}
+          {canViewTemplates ? <CommunicationTemplatesPanel /> : <p className={styles.hint}>Communications Templates View permission is required.</p>}
         </section> : null}
         {area === "Contacts" ? <section id="email-panel-5" role="tabpanel" aria-labelledby="email-tab-5" className={styles.panel}>
           <header className={styles.panelHeader}><div><h2>Contacts</h2><p>Use your existing Dobco and contractor contact records.</p></div>

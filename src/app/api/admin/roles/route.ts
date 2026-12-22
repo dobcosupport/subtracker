@@ -57,12 +57,15 @@ export async function POST(request: Request) {
         return { ...permission, role, can_view: permission.can_manage, can_manage: permission.can_manage, can_add: false, can_edit: false, can_delete: false };
       }
       if (!permission.module.startsWith("communications_")) return { ...permission, role };
-      const content = permission.module === "communications_content";
-      return {
-        ...permission, role, can_add: content && permission.can_add,
-        can_edit: content && permission.can_edit, can_delete: false,
-        can_manage: content && (permission.can_add || permission.can_edit),
-      };
+      if (permission.module === "communications_content") {
+        return { ...permission, role, can_add: permission.can_add, can_edit: permission.can_edit,
+          can_delete: false, can_manage: permission.can_add || permission.can_edit };
+      }
+      return { ...permission, role, can_add: permission.module === "communications_templates" && permission.can_add,
+        can_edit: permission.module === "communications_templates" && permission.can_edit,
+        can_delete: permission.module === "communications_templates" && permission.can_delete,
+        can_manage: permission.module === "communications_templates" || permission.module === "communications_delivery"
+          ? permission.can_manage : false };
     });
     const { error: cloneError } = await admin.from("role_permissions").insert(clonedPermissions);
     if (cloneError) {
@@ -80,7 +83,7 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const { admin, profile: actor } = await requireModulePermission(request, "roles", "manage");
-    const body = await request.json() as { role?: string; permissions?: Array<Pick<RolePermission, "module" | "can_view" | "can_add" | "can_edit" | "can_delete">> };
+    const body = await request.json() as { role?: string; permissions?: Array<Pick<RolePermission, "module" | "can_view" | "can_add" | "can_edit" | "can_delete" | "can_manage">> };
     const role = body.role?.trim() ?? "";
     const permissions = body.permissions ?? [];
     if (!role || permissions.length !== APP_MODULES.length) {
@@ -89,7 +92,7 @@ export async function PATCH(request: Request) {
     const modules = new Set(permissions.map((permission) => permission.module));
     const hasInvalidPermission = permissions.some((permission) =>
       !APP_MODULES.includes(permission.module)
-      || [permission.can_view, permission.can_add, permission.can_edit, permission.can_delete].some((value) => typeof value !== "boolean")
+      || [permission.can_view, permission.can_add, permission.can_edit, permission.can_delete, permission.can_manage].some((value) => typeof value !== "boolean")
     );
     if (hasInvalidPermission || modules.size !== APP_MODULES.length) {
       return Response.json({ error: "The permission matrix contains missing or invalid modules." }, { status: 400 });
@@ -100,16 +103,20 @@ export async function PATCH(request: Request) {
       throw new AdminApiError("Company Merge supports the dedicated Manage permission only.", 400);
     }
     if (role !== "Administrator" && permissions.some((permission) =>
-      (permission.module.startsWith("communications_") && permission.can_delete)
-      || (["communications_summary", "communications_delivery"].includes(permission.module) && (permission.can_add || permission.can_edit))
+      (permission.module === "communications_summary" && (permission.can_add || permission.can_edit || permission.can_delete || permission.can_manage))
+      || (permission.module === "communications_delivery" && (permission.can_add || permission.can_edit || permission.can_delete))
+      || (permission.module === "communications_content" && permission.can_delete)
     )) {
-      throw new AdminApiError("Communications Summary and Delivery support View only; Communications Content supports View, Add and Edit.", 400);
+      throw new AdminApiError("Summary supports View only; Delivery supports View and Manage; Content supports View, Add and Edit; Templates supports its dedicated permission fields.", 400);
     }
-    if (role === "Administrator" && permissions.some((permission) =>
-      permission.module === "company_merge"
-        ? !permission.can_view
-        : !permission.can_view || !permission.can_add || !permission.can_edit || !permission.can_delete
-    )) {
+    if (role === "Administrator" && permissions.some((permission) => {
+      if (permission.module === "company_merge") return !permission.can_view || !permission.can_manage;
+      if (permission.module === "communications_summary") return !permission.can_view;
+      if (permission.module === "communications_delivery") return !permission.can_view || !permission.can_manage;
+      if (permission.module === "communications_content") return !permission.can_view || !permission.can_add || !permission.can_edit;
+      if (permission.module === "communications_templates") return false;
+      return !permission.can_view || !permission.can_add || !permission.can_edit || !permission.can_delete;
+    })) {
       throw new AdminApiError("Administrator must retain every applicable permission for every module.", 409);
     }
 
@@ -124,7 +131,13 @@ export async function PATCH(request: Request) {
       can_add: permission.module === "company_merge" ? false : permission.can_add,
       can_edit: permission.module === "company_merge" ? false : permission.can_edit,
       can_delete: permission.module === "company_merge" ? false : permission.can_delete,
-      can_manage: permission.module === "company_merge" ? permission.can_view : permission.can_add || permission.can_edit || permission.can_delete,
+      can_manage: permission.module === "company_merge"
+        ? permission.can_view
+        : permission.module === "communications_delivery" || permission.module === "communications_templates"
+          ? permission.can_manage
+          : permission.module === "communications_content"
+            ? permission.can_add || permission.can_edit
+            : permission.can_add || permission.can_edit || permission.can_delete,
     }));
     const { error: saveError } = await admin.from("role_permissions").upsert(rows, { onConflict: "role,module" });
     if (saveError) throw saveError;

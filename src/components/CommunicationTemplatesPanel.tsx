@@ -13,8 +13,12 @@ const button = "rounded border border-slate-300 px-2 py-1 text-sm disabled:opaci
 const control = "block w-full rounded border border-slate-300 px-2 py-1 text-sm";
 const empty: MessageTemplateInput = { name: "", category: "General Contractor Communication", channel: "email", subject: "", body: "", is_active: false, ...TEMPLATE_OPERATION_DEFAULTS };
 export default function CommunicationTemplatesPanel() {
-  const { permissions } = useSessionProfile();
-  const canManage = canAccessModule(permissions, "settings", "manage");
+  const { permissions, system_administrator } = useSessionProfile();
+  const canView = system_administrator || canAccessModule(permissions, "communications_templates", "view");
+  const canAdd = system_administrator || canAccessModule(permissions, "communications_templates", "add");
+  const canEdit = system_administrator || canAccessModule(permissions, "communications_templates", "edit");
+  const canDelete = system_administrator || canAccessModule(permissions, "communications_templates", "delete");
+  const canManage = system_administrator || canAccessModule(permissions, "communications_templates", "manage");
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [editor, setEditor] = useState<(MessageTemplateInput & { id?: string; revision?: number }) | null>(null);
   const [error, setError] = useState("");
@@ -58,30 +62,54 @@ export default function CommunicationTemplatesPanel() {
     return rows;
   }, []);
   useEffect(() => {
+    if (!canView) return;
     let active = true;
     void load().then((rows) => { if (active) setTemplates(rows); }).catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : "Unable to load templates."); });
     return () => { active = false; };
-  }, [load]);
+  }, [load, canView]);
   return <section aria-label="Communication templates" className="space-y-4">
-    <div className="flex items-center justify-between"><h2 className="text-lg font-semibold">Communication Templates</h2>
-      {canManage ? <button type="button" className={button} disabled={busy || !!editor} onClick={() => { setEditor({ ...empty }); setError(""); setNotice(""); }}>Add Template</button> : null}</div>
+    {!canView ? <p className="text-sm text-slate-500">Communications Templates View permission is required.</p> : null}
+    {canView ? <><div className="flex items-center justify-between"><h2 className="text-lg font-semibold">Communication Templates</h2>
+      {canAdd ? <button type="button" className={button} disabled={busy || !!editor} onClick={() => { setEditor({ ...empty }); setError(""); setNotice(""); }}>Add Template</button> : null}</div>
     <p className="text-sm text-slate-500">Installation-configurable message templates. Deactivate to preserve references and history. No templates execute or send automatically.</p>
     {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
     {notice ? <p role="status" className="text-sm text-green-700">{notice}</p> : null}
     <ul className="divide-y rounded border border-slate-200">{templates.map((template) => <li key={template.id} className="flex items-center justify-between gap-3 p-3 text-sm">
       <span>{template.name} · {template.channel} · {template.category} · {template.is_active ? "Active" : "Inactive"}</span>
-      {canManage ? <div className="flex shrink-0 gap-2">
-        <button type="button" className={button} disabled={busy || !!editor} onClick={() => { setEditor({ ...TEMPLATE_OPERATION_DEFAULTS, ...template }); setError(""); setNotice(""); }}>Edit</button>
-        <button type="button" className={button} disabled={busy || !!editor} onClick={() => {
+      {(canEdit || canAdd || canDelete) ? <div className="flex shrink-0 gap-2">
+        {canEdit ? <button type="button" className={button} disabled={busy || !!editor} onClick={() => { setEditor({ ...TEMPLATE_OPERATION_DEFAULTS, ...template }); setError(""); setNotice(""); }}>Edit</button> : null}
+        {canAdd ? <button type="button" className={button} disabled={busy || !!editor} onClick={() => {
           setEditor(duplicateMessageTemplate(template)); setError("");
           setNotice("Unsaved inactive copy. Rename and save as a new template. No notification rules or approvals are copied.");
-        }}>Duplicate</button>
+        }}>Duplicate</button> : null}
+        {canManage ? <button type="button" className={button} disabled={busy || !!editor} onClick={() => {
+          void (async () => {
+            setBusy(true); setError("");
+            try {
+              const input = parseMessageTemplate({ ...template, is_active: !template.is_active, ...(template.revision ? { revision: template.revision } : {}) }, true);
+              await readJson(`/api/admin/communication-templates/${template.id}`, { method: "PATCH", body: JSON.stringify(input) });
+              setTemplates(await load()); setNotice(template.is_active ? "Template deactivated." : "Template activated.");
+            } catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to change template status."); }
+            finally { setBusy(false); }
+          })();
+        }}>{template.is_active ? "Deactivate" : "Activate"}</button> : null}
+        {canDelete ? <button type="button" className={`${button} text-red-700`} disabled={busy || !!editor} onClick={() => {
+          if (!window.confirm(`Delete ${template.name}? Referenced templates cannot be deleted.`)) return;
+          void (async () => {
+            setBusy(true); setError("");
+            try {
+              await readJson(`/api/admin/communication-templates/${template.id}`, { method: "DELETE" });
+              setTemplates(await load()); setNotice("Template deleted.");
+            } catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to delete template."); }
+            finally { setBusy(false); }
+          })();
+        }}>Delete</button> : null}
       </div> : null}
     </li>)}</ul>
     {!templates.length ? <p className="text-sm">No templates configured.</p> : null}
     {editor ? <form className="space-y-3 rounded border p-4" aria-label="Template editor" onSubmit={(event) => {
       event.preventDefault();
-      if (!canManage) return;
+      if (!canAdd && !canEdit) return;
       setBusy(true); setError(""); setNotice("");
       void (async () => {
         try {
@@ -95,7 +123,7 @@ export default function CommunicationTemplatesPanel() {
         finally { setBusy(false); }
       })();
     }}>
-      <fieldset disabled={busy || !canManage} className="space-y-3">
+      <fieldset disabled={busy || (!canAdd && !canEdit)} className="space-y-3">
         <label className="block text-sm">Template Name<input autoFocus className={control} maxLength={200} required value={editor.name} onChange={(event) => setEditor({ ...editor, name: event.target.value })} /></label>
         <label className="block text-sm">Reminder Stage / Purpose<input className={control} maxLength={200} value={editor.purpose ?? ""} placeholder="Optional description, e.g. 45 Day renewal notice" onChange={event => setEditor({ ...editor, purpose: event.target.value })} /></label>
         <div><label className="block text-sm" htmlFor="template-category">Category</label><select id="template-category" className={control} value={editor.category} onChange={(event) => setEditor({ ...editor, category: event.target.value as MessageTemplateInput["category"] })}>{TEMPLATE_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></div>
@@ -133,7 +161,7 @@ export default function CommunicationTemplatesPanel() {
           <p className="text-sm">Related Item comes from New Message: the exact selected Compliance Record, otherwise the selected Contractor. No Compliance Record is inferred.</p>
           <p className="text-xs text-slate-600">These are defaults, not mandatory actions. The user can change or uncheck Create Follow-Up in New Message before sending or scheduling. Relative dates use the actual acceptance date in America/New_York. Drafting, scheduling, activation and failed delivery create no Follow-Up. Reviewed messages retain their snapshotted settings.</p>
         </fieldset> : null}
-        <label className="flex gap-2 text-sm"><input type="checkbox" checked={editor.is_active} onChange={(event) => setEditor({ ...editor, is_active: event.target.checked })} />Active</label>
+        <label className="flex gap-2 text-sm"><input type="checkbox" checked={editor.is_active} disabled={!canManage} onChange={(event) => setEditor({ ...editor, is_active: event.target.checked })} />Active</label>
       </fieldset>
       <p className="text-xs text-slate-500">Use Insert Field in Subject, Body or Follow-Up Subject, then Preview in New Message with a selected contractor and exact compliance record. Square-bracket placeholders are not supported. Contacts store one full name; a separate first name is unavailable. Unresolved fields block sending and scheduling. Active does not authorize automatic sending; existing notification intervals and approvals still control it.</p>
       <div className="flex gap-2"><button className={button} disabled={busy} type="submit">Save Template</button><button type="button" className={button} disabled={busy} onClick={() => setEditor(null)}>Cancel</button></div>
@@ -141,5 +169,6 @@ export default function CommunicationTemplatesPanel() {
     <button type="button" className={button} disabled={busy} onClick={() => {
       setError(""); void load().then(setTemplates).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Unable to reload templates."));
     }}>Reload Templates</button>
+    </> : null}
   </section>;
 }

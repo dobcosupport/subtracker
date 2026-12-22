@@ -25,7 +25,7 @@ let grants = [], settingWrites = 0, contentReads = 0, deliveryReads = 0, summary
 const queries = [], errors = [];
 const allow = (...values) => { grants = values; };
 const permitted = (entry, action) => grants.includes(`${entry}:${action}`);
-const roles = ["dashboard", "contractors", "compliance", "insurance", "followups", "projects", "tiered_subs", "reports", "imports", "documents", "activity", "users", "roles", "audit", "settings", "compliance_sync", "communications_summary", "communications_content", "communications_delivery"];
+const roles = ["dashboard", "contractors", "compliance", "insurance", "followups", "projects", "tiered_subs", "reports", "imports", "documents", "activity", "users", "roles", "audit", "settings", "compliance_sync", "communications_summary", "communications_content", "communications_delivery", "communications_templates"];
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 try {
@@ -489,7 +489,10 @@ try {
   allow("roles:view", "roles:manage");
   await page.goto(`${appUrl}/admin/roles`);
   await page.getByRole("checkbox", { name: "View Communications Summary", exact: true }).waitFor();
-  for (const label of ["Communications Summary", "Communications Content", "Communications Delivery"]) assert.equal(await page.getByRole("rowheader", { name: label, exact: true }).count(), 1);
+  for (const label of ["Communications Summary", "Communications Content", "Communications Delivery", "Communications Templates"]) assert.equal(await page.getByRole("rowheader", { name: label, exact: true }).count(), 1);
+  await page.getByRole("checkbox", { name: "Manage Communications Delivery", exact: true }).check();
+  await page.getByRole("checkbox", { name: "View Communications Templates", exact: true }).check();
+  await page.getByRole("checkbox", { name: "Add Communications Templates", exact: true }).check();
   await page.getByRole("checkbox", { name: "Add Communications Content", exact: true }).check();
   await page.getByRole("checkbox", { name: "Edit Communications Content", exact: true }).check();
   assert.equal(await page.getByRole("checkbox", { name: "View Communications Content", exact: true }).isChecked(), false);
